@@ -54,4 +54,30 @@ export type LanguageModelContext = {
    * ```
    */
   readonly onContextWindow: (modelId: string, contextWindow: number) => void;
+  /**
+   * Looks up a persisted ACP session ID for an OpenCode session, so `agy` can reopen it with `session/resume` after a
+   * restart. When omitted or returning `undefined`, a new session is opened unless the runtime still remembers one.
+   *
+   * @param sessionID The OpenCode session ID.
+   *
+   * @returns The saved `agy` session ID, or `undefined` when none was recorded.
+   *
+   * @example
+   * ```ts
+   * savedSessionId: (sessionID) => savedSessions.get(sessionID),
+   * ```
+   */
+  readonly savedSessionId?: (sessionID: string) => string | undefined;
+  /**
+   * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
+   *
+   * @param sessionID The OpenCode session ID.
+   * @param agySessionId The ACP session ID `agy` returned.
+   *
+   * @example
+   * ```ts
+   * onSessionId: (sessionID, agySessionId) => learnSessionId(sessionID, agySessionId),
+   * ```
+   */
+  readonly onSessionId?: (sessionID: string, agySessionId: string) => void;
 };

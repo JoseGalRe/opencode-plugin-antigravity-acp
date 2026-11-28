@@ -1,3 +1,5 @@
+import { DEFAULT_IDLE_TIMEOUT } from './options.types.ts';
+
 import type { AntigravityOptions } from './options.types.ts';
 
 /**
@@ -12,6 +14,19 @@ const REFUSED_FLAGS = ['--cloud_code_endpoint', '--cloud-code-endpoint'] as cons
 const AUTO_COMPACT_PATTERN = /^(?:\d+|\d+(?:\.\d+)?[KM]|\d+(?:\.\d+)?%)$/;
 
 /**
+ * A duration with an explicit unit (`500ms`, `30s`, `10m`, `1h`). Bare non-zero numbers are refused so the unit is
+ * never ambiguous.
+ */
+const DURATION_PATTERN = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
+
+const DURATION_UNITS: Readonly<Record<string, number>> = {
+  ms: 1,
+  s: 1_000,
+  m: 60_000,
+  h: 3_600_000,
+};
+
+/**
  * Reads and checks the plugin's options.
  *
  * @param options The `options` of the plugin's entry in `opencode.json(c)`, as OpenCode passes them.
@@ -19,7 +34,7 @@ const AUTO_COMPACT_PATTERN = /^(?:\d+|\d+(?:\.\d+)?[KM]|\d+(?:\.\d+)?%)$/;
  * @returns The options with their defaults.
  */
 export function readOptions(options: Readonly<Record<string, unknown>>): AntigravityOptions {
-  const { command = 'agy', args = [], autoCompact } = options;
+  const { command = 'agy', args = [], autoCompact, idleTimeout } = options;
 
   if (typeof command !== 'string' || command.length === 0) {
     throw new Error('The antigravity plugin option `command` must be a non-empty string');
@@ -35,11 +50,13 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     throw new Error(`The antigravity plugin does not pass ${refused} to agy: it only talks to the default backend`);
   }
 
+  const timeout = idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : readIdleTimeout(idleTimeout);
+
   if (autoCompact === undefined) {
-    return { command, args };
+    return { command, args, idleTimeout: timeout };
   }
 
-  return { command, args, autoCompact: readAutoCompact(autoCompact) };
+  return { command, args, autoCompact: readAutoCompact(autoCompact), idleTimeout: timeout };
 }
 
 function readAutoCompact(value: unknown): string {
@@ -53,5 +70,28 @@ function readAutoCompact(value: unknown): string {
 
   throw new Error(
     'The antigravity plugin option `autoCompact` must be a token count (700000), a K or M shorthand (800K, 0.5M) or a percentage (80%)',
+  );
+}
+
+function readIdleTimeout(value: unknown): number {
+  if (value === 0 || value === '0') {
+    return 0;
+  }
+
+  if (typeof value === 'string') {
+    const match = DURATION_PATTERN.exec(value);
+
+    if (match) {
+      const amount = Number(match[1]);
+      const unit = DURATION_UNITS[match[2] ?? ''];
+
+      if (unit !== undefined && Number.isFinite(amount)) {
+        return Math.round(amount * unit);
+      }
+    }
+  }
+
+  throw new Error(
+    "The antigravity plugin option `idleTimeout` must be 0 or a duration with a unit ('30s', '10m', '1h', '500ms')",
   );
 }

@@ -26,19 +26,76 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   const listeners = new Map<string, (update: SessionUpdate) => void>();
   const owners = new Map<string, SessionOwner>();
   const sessions = new Map<string, Promise<AgySession>>();
+  const knownSessions = new Map<string, string>();
   const catalogListeners = new Set<(catalog: AgyCatalog) => void>();
+
+  const idleTimeout = options.idleTimeout ?? 0;
 
   let connection: Promise<AgyConnection> | undefined;
   let catalog: Promise<AgyCatalog> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeOperations = 0;
 
   // Which process the current state belongs to, so the exit of an older one does not clear it.
   let generation = 0;
 
+  function clearIdleTimer(): void {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  }
+
+  function scheduleIdle(): void {
+    clearIdleTimer();
+
+    if (idleTimeout <= 0 || activeOperations > 0 || !connection) {
+      return;
+    }
+
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+
+      void closeIdle();
+    }, idleTimeout);
+    idleTimer.unref();
+  }
+
+  async function track<T>(operation: () => Promise<T>): Promise<T> {
+    activeOperations += 1;
+    clearIdleTimer();
+
+    try {
+      return await operation();
+    } finally {
+      activeOperations -= 1;
+      scheduleIdle();
+    }
+  }
+
   function reset(): void {
+    clearIdleTimer();
     connection = undefined;
     listeners.clear();
     owners.clear();
     sessions.clear();
+  }
+
+  async function closeIdle(): Promise<void> {
+    if (activeOperations > 0 || !connection) {
+      return;
+    }
+
+    const current = connection;
+
+    generation += 1;
+    reset();
+    options.log('agy acp idle; closing process');
+
+    const { agy, client } = await current.catch(() => ({ agy: undefined, client: undefined }));
+
+    client?.close();
+    agy?.kill();
   }
 
   function announce(configOptions: readonly SessionConfigOption[] | null | undefined): AgyCatalog {
@@ -118,47 +175,83 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
     const session: AgySession = {
       id,
-      configure: async (configId, value) => {
-        if (values.get(configId) === value) {
-          return;
-        }
-
-        await client.setConfigOption({ sessionId: id, configId, value });
-        values.set(configId, value);
-      },
-      prompt: async (prompt, onUpdate, signal) => {
-        listeners.set(id, onUpdate);
-
-        try {
-          return await client.prompt({ sessionId: id, prompt: [...prompt] }, signal);
-        } finally {
-          if (listeners.get(id) === onUpdate) {
-            listeners.delete(id);
+      configure: (configId, value) =>
+        track(async () => {
+          if (values.get(configId) === value) {
+            return;
           }
-        }
-      },
+
+          await client.setConfigOption({ sessionId: id, configId, value });
+          values.set(configId, value);
+        }),
+      prompt: (prompt, onUpdate, signal) =>
+        track(async () => {
+          listeners.set(id, onUpdate);
+
+          try {
+            return await client.prompt({ sessionId: id, prompt: [...prompt] }, signal);
+          } finally {
+            if (listeners.get(id) === onUpdate) {
+              listeners.delete(id);
+            }
+          }
+        }),
     };
 
     return session;
   }
 
-  async function open(sessionID: string, cwd: string, requestPermission: RequestPermission): Promise<AgySession> {
-    const { client } = await connect();
-    const created = await client.newSession({ cwd, mcpServers: [] });
+  async function open(
+    sessionID: string,
+    cwd: string,
+    requestPermission: RequestPermission,
+    resumeId?: string,
+  ): Promise<AgySession> {
+    return track(async () => {
+      const { client } = await connect();
+      const savedId = knownSessions.get(sessionID) ?? resumeId;
 
-    owners.set(created.sessionId, { sessionID, requestPermission });
-    announce(created.configOptions);
+      let id: string;
+      let configOptions: readonly SessionConfigOption[] | null | undefined;
 
-    return bind(client, created.sessionId, created.configOptions);
+      if (savedId) {
+        try {
+          const resumed = await client.resumeSession({ sessionId: savedId, cwd, mcpServers: [] });
+
+          id = savedId;
+          configOptions = resumed.configOptions;
+        } catch (error: unknown) {
+          options.log('could not resume agy session; starting a new one', error);
+
+          const created = await client.newSession({ cwd, mcpServers: [] });
+
+          id = created.sessionId;
+          configOptions = created.configOptions;
+        }
+      } else {
+        const created = await client.newSession({ cwd, mcpServers: [] });
+
+        id = created.sessionId;
+        configOptions = created.configOptions;
+      }
+
+      knownSessions.set(sessionID, id);
+      owners.set(id, { sessionID, requestPermission });
+      announce(configOptions);
+
+      return bind(client, id, configOptions);
+    });
   }
 
   async function readAgyCatalog(): Promise<AgyCatalog> {
-    const { client } = await connect();
-    const created = await client.newSession({ cwd: options.process.cwd, mcpServers: [] });
+    return track(async () => {
+      const { client } = await connect();
+      const created = await client.newSession({ cwd: options.process.cwd, mcpServers: [] });
 
-    await client.closeSession({ sessionId: created.sessionId });
+      await client.closeSession({ sessionId: created.sessionId });
 
-    return announce(created.configOptions);
+      return announce(created.configOptions);
+    });
   }
 
   return {
@@ -178,11 +271,11 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         catalogListeners.delete(listener);
       };
     },
-    session: (sessionID, cwd, requestPermission) => {
+    session: (sessionID, cwd, requestPermission, resumeId) => {
       let session = sessions.get(sessionID);
 
       if (!session) {
-        session = open(sessionID, cwd, requestPermission);
+        session = open(sessionID, cwd, requestPermission, resumeId);
         sessions.set(sessionID, session);
         session.catch(() => {
           if (sessions.get(sessionID) === session) {
@@ -195,25 +288,31 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     },
     existing: (sessionID) => sessions.get(sessionID),
     forget: async (sessionID) => {
-      const session = sessions.get(sessionID);
+      knownSessions.delete(sessionID);
 
-      if (!session || !connection) {
+      const session = sessions.get(sessionID);
+      const current = connection;
+
+      if (!session || !current) {
         return;
       }
 
       sessions.delete(sessionID);
 
-      const [{ client }, { id }] = await Promise.all([connection, session]);
+      await track(async () => {
+        const [{ client }, { id }] = await Promise.all([current, session]);
 
-      owners.delete(id);
-      listeners.delete(id);
-      await client.closeSession({ sessionId: id });
+        owners.delete(id);
+        listeners.delete(id);
+        await client.closeSession({ sessionId: id });
+      });
     },
     dispose: async () => {
       const current = connection;
 
       generation += 1;
       reset();
+      knownSessions.clear();
       catalog = undefined;
       catalogListeners.clear();
 

@@ -17,6 +17,33 @@ let sessions = 0;
 
 process.stderr.write(`fake-agy started with: ${process.argv.slice(2).join(' ')}\n`);
 
+function configOptions() {
+  return [
+    {
+      id: 'model',
+      name: 'Model',
+      type: 'select' as const,
+      currentValue: 'gemini-4-neon',
+      options: [
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+        { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+        { value: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
+      ],
+    },
+    {
+      id: 'thought_level',
+      name: 'Thinking Level',
+      type: 'select' as const,
+      currentValue: 'high',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'high', name: 'High' },
+      ],
+    },
+  ];
+}
+
 agent()
   .onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
@@ -26,7 +53,7 @@ agent()
   .onRequest('session/new', ({ params, client }) => {
     sessions += 1;
 
-    const sessionId = `fake-session-${sessions}`;
+    const sessionId = `fake-session-${process.pid}-${sessions}`;
 
     // Like agy, the commands come right after the session: its own and the user's skills.
     setTimeout(() => {
@@ -54,30 +81,27 @@ agent()
     return {
       sessionId,
       _meta: { cwd: params.cwd },
-      configOptions: [
-        {
-          id: 'model',
-          name: 'Model',
-          type: 'select',
-          currentValue: 'gemini-4-neon',
-          options: [
-            { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-            { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
-            { value: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-            { value: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
-          ],
-        },
-        {
-          id: 'thought_level',
-          name: 'Thinking Level',
-          type: 'select',
-          currentValue: 'high',
-          options: [
-            { value: 'low', name: 'Low' },
-            { value: 'high', name: 'High' },
-          ],
-        },
-      ],
+      configOptions: configOptions(),
+    };
+  })
+  .onRequest('session/resume', ({ params }) => {
+    if (!params.sessionId.startsWith('fake-session-')) {
+      throw new Error(`Failed to read session ${params.sessionId}`);
+    }
+
+    if (!options.has(params.sessionId)) {
+      options.set(
+        params.sessionId,
+        new Map([
+          ['model', 'gemini-4-neon'],
+          ['thought_level', 'high'],
+        ]),
+      );
+    }
+
+    return {
+      _meta: { cwd: params.cwd, resumed: true },
+      configOptions: configOptions(),
     };
   })
   .onRequest('session/close', ({ params }) => {

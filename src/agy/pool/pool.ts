@@ -35,8 +35,15 @@ function sharedPool(): Map<string, PoolEntry> {
  */
 export function acquireAgyRuntime(options: AgyRuntimeOptions): AgyRuntimeLease {
   const { command, args, cwd, extraEnv = {} } = options.process;
+  const idleTimeout = options.idleTimeout ?? 0;
 
-  const key = JSON.stringify([command, args, cwd, Object.entries(extraEnv).toSorted(([a], [b]) => a.localeCompare(b))]);
+  const key = JSON.stringify([
+    command,
+    args,
+    cwd,
+    Object.entries(extraEnv).toSorted(([a], [b]) => a.localeCompare(b)),
+    idleTimeout,
+  ]);
 
   let entry = POOL.get(key);
 

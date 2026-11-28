@@ -142,6 +142,7 @@ pnpm install && pnpm build
         "command": "agy", // the Antigravity CLI; an absolute path also works
         "args": [], // extra `agy acp` flags, such as "--sandbox"
         "autoCompact": "80%", // optional: when agy compacts on its own (700000, 800K, 0.5M or 80%)
+        "idleTimeout": "10m", // optional: close agy after this long with no turns ("30s", "10m", "1h", or 0 to disable)
       },
     },
   ],
@@ -151,8 +152,10 @@ pnpm install && pnpm build
 `dist/index.js` holds everything the plugin needs, so the folder works without `node_modules`. On its first start the
 plugin asks `agy` for its models, which opens and closes an ACP session without prompting; the list is saved. Later
 starts launch nothing: `agy` starts with the first Antigravity turn, and the session that turn opens refreshes the
-list. One `agy` process serves every project the OpenCode server has open, and it ends when the last one closes.
-Each model's context window is taken from what `agy` reports during a turn and saved with the list.
+list. One `agy` process serves every project the OpenCode server has open; it closes automatically after `idleTimeout`
+(10 minutes by default) with no active turns, or when the last project closes, and reopens conversations with
+`session/resume` on the next turn. Each model's context window is taken from what `agy` reports during a turn and saved
+with the list.
 
 ## Development
 
@@ -181,15 +184,11 @@ nor a network.
 
 ## Limits and roadmap
 
-- **Sessions do not survive a restart.** When OpenCode or `agy` restarts, the next message starts a new ACP session
-  without the earlier context. Next: keep the mapping and reopen with `session/resume`.
 - **Plans, modes and slash commands** that `agy` sends are not shown yet.
 - **File access, terminals and questions** (ACP elicitation) are left to `agy`; serving them from OpenCode would put
   its diffs and prompts in OpenCode's UI.
 - **Output limit is an assumption** (65,536 tokens): `agy` does not report it. The context window is assumed to be
   1,048,576 tokens only until a model has run a turn; then the window `agy` reports is used.
-- **`agy` stays running once started**, until the OpenCode server closes every project. Ending it when idle needs
-  sessions that survive a restart first (`session/resume`, verified to work with `agy` 1.5.16).
 
 ## License
 

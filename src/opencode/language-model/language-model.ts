@@ -39,7 +39,10 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       );
     }
 
-    const session = await context.runtime.session(sessionID, context.directory, context.requestPermission);
+    const savedId = context.savedSessionId?.(sessionID);
+    const session = await context.runtime.session(sessionID, context.directory, context.requestPermission, savedId);
+
+    context.onSessionId?.(sessionID, session.id);
 
     await session.configure(MODEL_OPTION_ID, modelId);
 

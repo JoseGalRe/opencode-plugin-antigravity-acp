@@ -52,10 +52,10 @@ module gets its own folder the same way; nothing but `src/index.ts` sits directl
   it exports nothing else.
 - `src/plugin/setup/`: registers the `antigravity` provider, supplies its language models through the `aisdk` hooks,
   and adds the session hooks that keep `agy` to interactive turns. `src/plugin/options/` reads the plugin options
-  (`command`, `args`, `autoCompact`).
+  (`command`, `args`, `autoCompact`, `idleTimeout`).
 - `src/opencode/`: the OpenCode side. `language-model/` is the AI SDK `LanguageModelV3` whose `doStream` runs one ACP
   turn; `prompt/` turns OpenCode's prompt into ACP blocks; `turn/` turns ACP updates into stream parts; `models/`
-  reads `agy`'s catalog; `attachments/` writes attached files `agy` must read from disk into a private temporary directory;
+  reads `agy`'s catalog; `sessions/` persists the OpenCode-to-ACP session ID mapping for `session/resume`; `attachments/` writes attached files `agy` must read from disk into a private temporary directory;
   `compaction/` runs `agy`'s `/compact` and pairs OpenCode's compaction hook with the event that
   says why it runs; `permission/` maps permission requests to OpenCode's rules; `ids/` types OpenCode's branded
   IDs; `ai-sdk/` derives the AI SDK types from OpenCode's.
@@ -136,6 +136,7 @@ options (verified with 0.1.0).
 - Scripts run directly with Node (`node scripts/x.ts`): keep code erasable, and write every relative import, `import
   type` included, with its `.ts` extension.
 - Functions and closures only; no classes. Strict TypeScript; no `any`, `enum` or non-null assertions.
+- Do not wrap a single standard-library expression (such as `Object.fromEntries(map)`) in a one-line pass-through helper function just to name it: call the standard API directly at the call site.
 - `isolatedDeclarations` is on: every export carries an explicit type (`export const CLIENT_INFO: Implementation`,
   explicit return types), not an inferred or `as const satisfies` one.
 
@@ -267,8 +268,10 @@ Group statements into blocks separated by one blank line:
 - `session/new` also returns the plan in `_meta.antigravity.tier` (`{ name, id, upgradeUri }`), and each session sends
   `usage_update` with `used` and the context window `size` (1,048,576). Nothing in ACP reports remaining quota.
 - `session/prompt` answers with `usage` (unstable in ACP, missing from the SDK's stable types): per-turn counts where
-  `inputTokens` excludes `cachedReadTokens`, `outputTokens` includes `thoughtTokens`, and `totalTokens` equals the
-  turn's last `usage_update.used`. The `usage_update` arrives before the response. Resuming a session sends none.
+  `inputTokens` excludes `cachedReadTokens`, `outputTokens` includes `thoughtTokens`, and on a single-step turn
+  `totalTokens` equals the turn's last `usage_update.used`. On multi-step turns (with tool calls), `usage` sums every
+  internal model call and can exceed the context window, while `usage_update.used` tracks the actual context occupancy.
+  The `usage_update` arrives before the response. Resuming a session sends none.
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
   `session/resume`.
 - `agy` compacts a session on its own near a server-chosen threshold (reported around 256k tokens on 1M models);

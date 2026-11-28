@@ -61,6 +61,11 @@ export type AgyRuntimeOptions = {
    * ```
    */
   readonly log: (message: string, detail?: unknown) => void;
+  /**
+   * How long `agy acp` stays running with no active operations before the runtime closes it, in milliseconds. `0` or
+   * omitted disables idle shutdown and keeps `agy` running until `dispose()`.
+   */
+  readonly idleTimeout?: number;
 };
 
 /**
@@ -139,21 +144,28 @@ export type AgyRuntime = {
    */
   readonly watchCatalog: (listener: (catalog: AgyCatalog) => void) => () => void;
   /**
-   * The ACP session of an OpenCode session, created on first use in `cwd`. Concurrent calls for the same OpenCode
-   * session share one `session/new`. Sessions are lost when the process exits: the next call creates a new one.
+   * The ACP session of an OpenCode session, created on first use in `cwd` or resumed with `session/resume` when an
+   * earlier ACP session ID is known (either from this runtime before an idle shutdown or exit, or from `resumeId`).
+   * Concurrent calls for the same OpenCode session share one open. If resuming fails, a new session is created.
    *
    * @param sessionID The OpenCode session ID.
    * @param cwd The absolute directory the session works in.
    * @param requestPermission Decides the session's permission requests; the first call's handler is kept.
+   * @param resumeId Optional ACP session ID persisted from an earlier run, used when this runtime has none in memory.
    *
    * @returns The ACP session.
    *
    * @example
    * ```ts
-   * const session = await runtime.session(sessionID, ctx.location.directory, requestPermission);
+   * const session = await runtime.session(sessionID, ctx.location.directory, requestPermission, savedId);
    * ```
    */
-  readonly session: (sessionID: string, cwd: string, requestPermission: RequestPermission) => Promise<AgySession>;
+  readonly session: (
+    sessionID: string,
+    cwd: string,
+    requestPermission: RequestPermission,
+    resumeId?: string,
+  ) => Promise<AgySession>;
   /**
    * The ACP session of an OpenCode session, only when one was already opened in the current `agy` process. Unlike
    * `session`, it never opens one: for work that only makes sense on the existing conversation, such as compaction.

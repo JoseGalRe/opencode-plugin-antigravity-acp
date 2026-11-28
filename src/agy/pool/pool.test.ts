@@ -19,11 +19,17 @@ describe('acquireAgyRuntime', () => {
       process: { ...options('agy-shared').process, extraEnv: { AGY_CLI_AUTO_COMPACT_OVERRIDE: '80%' } },
     });
 
+    const timed = acquireAgyRuntime({
+      ...options('agy-shared'),
+      idleTimeout: 60_000,
+    });
+
     expect(second.runtime).toBe(first.runtime);
     expect(other.runtime).not.toBe(first.runtime);
     expect(tuned.runtime).not.toBe(first.runtime);
+    expect(timed.runtime).not.toBe(first.runtime);
 
-    await Promise.all([first.release(), second.release(), other.release(), tuned.release()]);
+    await Promise.all([first.release(), second.release(), other.release(), tuned.release(), timed.release()]);
   });
 
   it('shares the runtime with another import of the module, as OpenCode imports the plugin once per location', async () => {

@@ -10,6 +10,7 @@ import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/la
 import { keepContextWindows, parseCatalog, toModelInfo, withContextWindow } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
+import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
 import { readOptions } from '../options/options.ts';
 
 import type { RequestPermission } from '../../agy/runtime/runtime.types.ts';
@@ -53,12 +54,20 @@ const AUTO_COMPACT_ENV = 'AGY_CLI_AUTO_COMPACT_OVERRIDE';
  */
 const TITLE_LENGTH = 60;
 
+/**
+ * The default title when no user message is found in the session.
+ */
 const FALLBACK_TITLE = 'Antigravity session';
 
 /**
  * The plugin-storage key of the last catalog `agy` sent, registered at once on the next start.
  */
 const CATALOG_KEY = 'catalog';
+
+/**
+ * The plugin-storage key of the OpenCode-to-ACP session ID mapping, used to reopen conversations with `session/resume`.
+ */
+const SESSIONS_KEY = 'sessions';
 
 /**
  * How long the first start, with no saved catalog, waits for `agy` to list its models before going on without them,
@@ -98,6 +107,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
       ...(options.autoCompact === undefined ? {} : { extraEnv: { [AUTO_COMPACT_ENV]: options.autoCompact } }),
     },
     log,
+    idleTimeout: options.idleTimeout,
   });
 
   const { runtime } = lease;
@@ -123,6 +133,32 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
 
   const attachments = createAttachments();
   const languageModels = new Map<string, LanguageModel>();
+  const savedSessions = parseSessionMapping(await context.storage.get(SESSIONS_KEY).catch(() => undefined));
+
+  // Session mapping saves apply one at a time, so an older write never overwrites a newer one.
+  let savingSessions = Promise.resolve();
+
+  function savedSessionId(sessionID: string): string | undefined {
+    return savedSessions.get(sessionID);
+  }
+
+  function learnSessionId(sessionID: string, agySessionId: string): void {
+    if (!rememberSession(savedSessions, sessionID, agySessionId)) {
+      return;
+    }
+
+    const snapshot = Object.fromEntries(savedSessions);
+
+    const write = async () => {
+      try {
+        await context.storage.set(SESSIONS_KEY, snapshot);
+      } catch (error: unknown) {
+        log('could not save the agy session mapping', error);
+      }
+    };
+
+    savingSessions = savingSessions.then(write);
+  }
 
   const languageModel = (modelId: string): LanguageModel => {
     let model = languageModels.get(modelId);
@@ -134,6 +170,8 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
         requestPermission,
         stageFile: attachments.write,
         onContextWindow: learnContextWindow,
+        savedSessionId,
+        onSessionId: learnSessionId,
       });
       languageModels.set(modelId, model);
     }
@@ -238,7 +276,13 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     // Only a compaction the user asked for runs in `agy`: one OpenCode starts on its own, or one whose reason never
     // arrives, is answered here.
     const reason = await compactionReasons.reasonFor(event.sessionID, COMPACTION_REASON_TIMEOUT);
-    const session = reason === 'manual' ? runtime.existing(event.sessionID) : undefined;
+    const savedId = reason === 'manual' ? savedSessionId(event.sessionID) : undefined;
+
+    const session =
+      reason === 'manual'
+        ? (runtime.existing(event.sessionID) ??
+          (savedId ? runtime.session(event.sessionID, context.location.directory, requestPermission, savedId) : undefined))
+        : undefined;
 
     if (!session) {
       event.result = { summary: COMPACTION_SUMMARY };
@@ -246,7 +290,11 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
       return;
     }
 
-    const compaction = await compactAgySession(await session);
+    const resolved = await session;
+
+    learnSessionId(event.sessionID, resolved.id);
+
+    const compaction = await compactAgySession(resolved);
 
     event.result = {
       summary: compaction.text.length > 0 ? `${AGY_COMPACTION_SUMMARY}\n\n${compaction.text}` : AGY_COMPACTION_SUMMARY,

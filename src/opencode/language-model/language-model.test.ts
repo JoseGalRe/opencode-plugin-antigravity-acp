@@ -27,14 +27,21 @@ afterEach(async () => {
   runtime = undefined;
 });
 
-function startRuntime(): AgyRuntime {
+function startRuntime(overrides: { idleTimeout?: number; log?: (message: string, detail?: unknown) => void } = {}): AgyRuntime {
   runtime = createAgyRuntime({
     process: { command: process.execPath, args: [FAKE_AGY, ...DEFAULT_AGY_ARGS], cwd: DIRECTORY },
-    log: () => {},
+    log: overrides.log ?? (() => {}),
+    ...(overrides.idleTimeout === undefined ? {} : { idleTimeout: overrides.idleTimeout }),
   });
 
   return runtime;
 }
+
+const slowPermission: RequestPermission = async () => {
+  await new Promise((resolve) => setTimeout(resolve, 200));
+
+  return { outcome: { outcome: 'selected', optionId: 'yes' } };
+};
 
 function permissions(decide: (request: RequestPermissionRequest, sessionID: string) => boolean): RequestPermission {
   return (request, sessionID) => {
@@ -130,6 +137,72 @@ describe('createAgyRuntime', () => {
     expect(heard).toHaveLength(1);
     expect(heard[0]?.models.map(({ id }) => id)).toEqual(['gemini-4-neon', 'gemini-3.8-flash']);
   });
+
+  it('closes agy when idle and resumes the same ACP session on the next call', async () => {
+    const logs: string[] = [];
+    const agy = startRuntime({
+      idleTimeout: 100,
+      log: (message, detail) => logs.push(`${message}:${String(detail ?? '')}`),
+    });
+
+    const first = await agy.session(
+      'ses_idle',
+      DIRECTORY,
+      permissions(() => false),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+
+    expect(agy.existing('ses_idle')).toBeUndefined();
+    expect(logs.some((entry) => entry.startsWith('agy acp idle; closing process:'))).toBe(true);
+
+    const resumed = await agy.session(
+      'ses_idle',
+      DIRECTORY,
+      permissions(() => false),
+    );
+
+    expect(resumed.id).toBe(first.id);
+    expect(logs.filter((entry) => entry.includes('fake-agy started with:')).length).toBe(2);
+  });
+
+  it('does not close agy while a turn is waiting for permission', async () => {
+    const logs: string[] = [];
+    const agy = startRuntime({
+      idleTimeout: 80,
+      log: (message) => logs.push(message),
+    });
+
+    const session = await agy.session('ses_busy', DIRECTORY, slowPermission);
+    const response = await session.prompt([{ type: 'text', text: 'needs permission' }], () => {});
+
+    expect(response.stopReason).toBe('end_turn');
+    expect(logs).not.toContain('agy acp idle; closing process');
+  });
+
+  it('resumes a persisted session ID and falls back to a new session when resuming fails', async () => {
+    const agy = startRuntime();
+    const persisted = 'fake-session-99999-1';
+
+    const resumed = await agy.session(
+      'ses_persisted',
+      DIRECTORY,
+      permissions(() => false),
+      persisted,
+    );
+
+    expect(resumed.id).toBe(persisted);
+
+    const fallback = await agy.session(
+      'ses_missing',
+      DIRECTORY,
+      permissions(() => false),
+      'missing-session',
+    );
+
+    expect(fallback.id).not.toBe('missing-session');
+    expect(fallback.id).toMatch(/^fake-session-/);
+  });
 });
 
 describe('createLanguageModel', () => {
@@ -221,5 +294,24 @@ describe('createLanguageModel', () => {
     const model = createLanguageModel('gemini-4-neon', modelContext(startRuntime()));
 
     await expect(model.doGenerate(call('hello', { [SESSION_HEADER]: 's' }))).rejects.toThrow('doStream');
+  });
+
+  it('uses savedSessionId to resume and reports the session ID through onSessionId', async () => {
+    const saved = new Map<string, string>([['ses_resume', 'fake-session-12345-1']]);
+    const recorded: string[] = [];
+
+    const model = createLanguageModel(
+      'gemini-4-neon',
+      modelContext(startRuntime(), {
+        savedSessionId: (sessionID) => saved.get(sessionID),
+        onSessionId: (sessionID, agySessionId) => recorded.push(`${sessionID}=${agySessionId}`),
+      }),
+    );
+
+    const { stream } = await model.doStream(call('continue', { [SESSION_HEADER]: 'ses_resume' }));
+
+    await collect(stream);
+
+    expect(recorded).toEqual(['ses_resume=fake-session-12345-1']);
   });
 });
