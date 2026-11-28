@@ -184,4 +184,110 @@ describe('createTurnTranslator', () => {
       },
     });
   });
+
+  it('handles edge cases in updates, tool content, raw outputs and usage', () => {
+    const translator = createTurnTranslator();
+
+    // Non-text chunks and unhandled session updates emit nothing.
+    expect(
+      translator.update({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'image', data: 'AA==', mimeType: 'image/png' },
+      }),
+    ).toEqual([]);
+    expect(
+      translator.update({
+        sessionUpdate: 'agent_thought_chunk',
+        content: { type: 'image', data: 'AA==', mimeType: 'image/png' },
+      }),
+    ).toEqual([]);
+    expect(translator.update({ sessionUpdate: 'available_commands_update', availableCommands: [] })).toEqual([]);
+
+    // Tool call with no name/kind/title and non-object rawInput, updated with title and all content types.
+    const started = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 't1',
+      rawInput: 'plain',
+    });
+
+    expect(started).toEqual([
+      {
+        type: 'tool-call',
+        toolCallId: 't1',
+        toolName: 'tool',
+        input: JSON.stringify({ title: 'tool', input: 'plain' }),
+        providerExecuted: true,
+        dynamic: true,
+      },
+    ]);
+
+    expect(translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', title: 'Renamed' })).toEqual([]);
+
+    const completed = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 't1',
+      status: 'completed',
+      content: [
+        { type: 'content', content: { type: 'image', data: 'AA==', mimeType: 'image/png' } },
+        { type: 'diff', path: '/repo/a.txt', oldText: 'old', newText: 'new' },
+        { type: 'terminal', terminalId: 'term-1' },
+        { type: 'other' } as never,
+      ],
+    });
+
+    expect(completed).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 't1',
+        toolName: 'tool',
+        result: { output: '[image]\n\nEdited /repo/a.txt\n\n[terminal term-1]' },
+        isError: false,
+        dynamic: true,
+      },
+    ]);
+
+    // Tool call arriving directly as a tool_call_update with object rawOutput and empty rawOutput.
+    const direct = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 't2',
+      status: 'completed',
+      rawOutput: { ok: true },
+    });
+
+    expect(direct).toMatchObject([
+      { type: 'tool-call', toolCallId: 't2' },
+      { type: 'tool-result', toolCallId: 't2', result: { output: '{"ok":true}' } },
+    ]);
+
+    const empty = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 't3',
+      status: 'completed',
+    });
+
+    expect(empty).toMatchObject([
+      { type: 'tool-call', toolCallId: 't3' },
+      { type: 'tool-result', toolCallId: 't3', result: { output: '' } },
+    ]);
+
+    // Usage without thoughtTokens (both uncapped and capped) and null usage.
+    const uncapped = createTurnTranslator();
+
+    expect(
+      uncapped.finish({ stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5 } } as never).at(-1),
+    ).toMatchObject({ usage: { outputTokens: { total: 5, text: 5, reasoning: undefined } } });
+
+    const capped = createTurnTranslator();
+
+    capped.update({ sessionUpdate: 'usage_update', used: 100, size: 1_000 });
+    expect(
+      capped.finish({ stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 20 } } as never).at(-1),
+    ).toMatchObject({ usage: { inputTokens: { total: 80, noCache: 80 }, outputTokens: { total: 20, text: 20 } } });
+
+    const nullUsage = createTurnTranslator();
+
+    expect(nullUsage.finish({ stopReason: 'end_turn', usage: null } as never).at(-1)).toMatchObject({
+      usage: { inputTokens: { total: undefined, noCache: undefined } },
+    });
+  });
 });

@@ -69,10 +69,7 @@ export function acquireAgyRuntime(options: AgyRuntimeOptions): AgyRuntimeLease {
       held.leases -= 1;
 
       if (held.leases === 0) {
-        if (POOL.get(key) === held) {
-          POOL.delete(key);
-        }
-
+        POOL.delete(key);
         await held.runtime.dispose();
       }
     },

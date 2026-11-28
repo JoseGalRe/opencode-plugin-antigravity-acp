@@ -9,7 +9,7 @@ import { createAgyRuntime } from '../../agy/runtime/runtime.ts';
 
 import { compactAgySession, createCompactionReasons } from './compaction.ts';
 
-import type { AgyRuntime, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
 
@@ -39,6 +39,20 @@ describe('compactAgySession', () => {
     const session = await agy.session('ses_long', DIRECTORY, refuse);
 
     await expect(compactAgySession(session)).resolves.toEqual({ text: 'Conversation compacted.', contextTokens: 321 });
+  });
+
+  it('throws when the compaction turn does not end normally and ignores non-text updates', async () => {
+    const session: AgySession = {
+      id: 'agy-1',
+      configure: () => Promise.resolve(),
+      prompt: async (_blocks, onUpdate) => {
+        onUpdate({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'thinking' } });
+
+        return { stopReason: 'cancelled' };
+      },
+    };
+
+    await expect(compactAgySession(session)).rejects.toThrow('cancelled');
   });
 });
 
@@ -98,5 +112,17 @@ describe('createCompactionReasons', () => {
     reasons.started('ses_a', 'manual');
 
     await expect(Promise.all([first, second])).resolves.toEqual(['manual', 'auto']);
+  });
+
+  it('replaces an earlier waiter for the same session', async () => {
+    const reasons = createCompactionReasons();
+    const first = reasons.reasonFor('ses_dup', 1_000);
+    const second = reasons.reasonFor('ses_dup', 1_000);
+
+    await expect(first).resolves.toBeUndefined();
+
+    reasons.started('ses_dup', 'manual');
+
+    await expect(second).resolves.toBe('manual');
   });
 });

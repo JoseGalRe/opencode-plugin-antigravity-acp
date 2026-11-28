@@ -271,4 +271,101 @@ describe('connectAgyClient', () => {
       `agy acp answered ACP protocol version ${PROTOCOL_VERSION + 1}`,
     );
   });
+
+  it('closes the connection and rethrows when initialize fails', async () => {
+    const { clientSide, agentSide } = streamPair();
+
+    agent()
+      .onRequest('initialize', () => {
+        throw new Error('init failed');
+      })
+      .connect(agentSide);
+
+    await expect(connectAgyClient(clientSide, handlers())).rejects.toThrow('Internal error');
+  });
+
+  it('supports loadSession, pre-aborted prompts, permission requests outside turns, and concurrent prompts', async () => {
+    const { clientSide, agentSide } = streamPair();
+    const firstPrompt = deferred<undefined>();
+    const secondDone = deferred<undefined>();
+    const outcomes: RequestPermissionResponse[] = [];
+
+    let promptCount = 0;
+
+    agent()
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+      .onRequest('session/new', () => ({ sessionId: 's1' }))
+      .onRequest('session/load', () => ({}))
+      .onNotification('session/cancel', () => {})
+      .onRequest('session/prompt', async ({ params, client }) => {
+        promptCount += 1;
+
+        if (promptCount === 1) {
+          // Pre-aborted prompt: turn signal is already aborted before request_permission arrives.
+          outcomes.push(
+            await client.request('session/request_permission', {
+              sessionId: params.sessionId,
+              toolCall: { toolCallId: 't0', title: 'pre-aborted' },
+              options: [...PERMISSION_OPTIONS],
+            }),
+          );
+
+          // Permission request for a session without an active turn falls back to the request signal.
+          outcomes.push(
+            await client.request('session/request_permission', {
+              sessionId: 'other-session',
+              toolCall: { toolCallId: 't-other', title: 'outside-turn' },
+              options: [...PERMISSION_OPTIONS],
+            }),
+          );
+
+          return { stopReason: 'cancelled' };
+        }
+
+        if (promptCount === 2) {
+          await firstPrompt.promise;
+
+          return { stopReason: 'end_turn' };
+        }
+
+        secondDone.resolve(undefined);
+
+        return { stopReason: 'end_turn' };
+      })
+      .connect(agentSide);
+
+    const acp = await connectAgyClient(clientSide, handlers());
+
+    const { sessionId } = await acp.newSession({ cwd: '/repo', mcpServers: [] });
+
+    await expect(acp.loadSession({ sessionId, cwd: '/repo', mcpServers: [] })).resolves.toEqual({});
+
+    const aborted = new AbortController();
+
+    aborted.abort();
+
+    await expect(acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'skip' }] }, aborted.signal)).resolves.toEqual({
+      stopReason: 'cancelled',
+    });
+
+    expect(outcomes).toEqual([{ outcome: { outcome: 'cancelled' } }, { outcome: { outcome: 'selected', optionId: 'deny' } }]);
+
+    // Overlapping prompts on the same session: the second replaces the first's turn signal before the first finishes.
+    const overlapping = acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'first' }] });
+    const second = acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'second' }] });
+
+    await secondDone.promise;
+    firstPrompt.resolve(undefined);
+
+    await expect(Promise.all([overlapping, second])).resolves.toEqual([{ stopReason: 'end_turn' }, { stopReason: 'end_turn' }]);
+
+    // Cancelling after the connection closes swallows the failed session/cancel notification.
+    const lateAbort = new AbortController();
+    const pending = acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'late' }] }, lateAbort.signal);
+
+    acp.close();
+    lateAbort.abort();
+
+    await expect(pending).rejects.toThrow('ACP connection closed');
+  });
 });

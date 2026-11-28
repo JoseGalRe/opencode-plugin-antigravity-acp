@@ -41,7 +41,7 @@ describe('readOptions', () => {
     expect(readOptions({ idleTimeout: '15m' })).toMatchObject({ idleTimeout: 900_000 });
     expect(readOptions({ idleTimeout: '0.5h' })).toMatchObject({ idleTimeout: 1_800_000 });
 
-    for (const value of ['', '10', '10 m', '-5m', 60, false]) {
+    for (const value of ['', '10', '10 m', '-5m', `${'9'.repeat(400)}s`, 60, false]) {
       expect(() => readOptions({ idleTimeout: value })).toThrow('`idleTimeout`');
     }
   });

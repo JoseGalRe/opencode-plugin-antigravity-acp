@@ -19,13 +19,6 @@ const AUTO_COMPACT_PATTERN = /^(?:\d+|\d+(?:\.\d+)?[KM]|\d+(?:\.\d+)?%)$/;
  */
 const DURATION_PATTERN = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
 
-const DURATION_UNITS: Readonly<Record<string, number>> = {
-  ms: 1,
-  s: 1_000,
-  m: 60_000,
-  h: 3_600_000,
-};
-
 /**
  * Reads and checks the plugin's options.
  *
@@ -73,6 +66,22 @@ function readAutoCompact(value: unknown): string {
   );
 }
 
+function durationUnitMs(unit: string): number {
+  if (unit === 'ms') {
+    return 1;
+  }
+
+  if (unit === 's') {
+    return 1_000;
+  }
+
+  if (unit === 'm') {
+    return 60_000;
+  }
+
+  return 3_600_000;
+}
+
 function readIdleTimeout(value: unknown): number {
   if (value === 0 || value === '0') {
     return 0;
@@ -83,10 +92,9 @@ function readIdleTimeout(value: unknown): number {
 
     if (match) {
       const amount = Number(match[1]);
-      const unit = DURATION_UNITS[match[2] ?? ''];
 
-      if (unit !== undefined && Number.isFinite(amount)) {
-        return Math.round(amount * unit);
+      if (Number.isFinite(amount)) {
+        return Math.round(amount * durationUnitMs(String(match[2])));
       }
     }
   }

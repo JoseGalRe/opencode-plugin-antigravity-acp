@@ -268,6 +268,9 @@ describe('createLanguageModel', () => {
   it('refuses a call without the OpenCode session, or without new user input', async () => {
     const model = createLanguageModel('gemini-4-neon', modelContext(startRuntime()));
 
+    await expect(model.doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }] })).rejects.toThrow(
+      SESSION_HEADER,
+    );
     await expect(model.doStream(call('hello', {}))).rejects.toThrow(SESSION_HEADER);
 
     await expect(
@@ -313,5 +316,73 @@ describe('createLanguageModel', () => {
     await collect(stream);
 
     expect(recorded).toEqual(['ses_resume=fake-session-12345-1']);
+  });
+
+  it('emits an error part when session.prompt rejects, and cancels cleanly on abort or stream cancel', async () => {
+    let promptSignal: AbortSignal | undefined;
+
+    const failingRuntime: AgyRuntime = {
+      catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
+      watchCatalog: () => () => {},
+      existing: () => undefined,
+      forget: () => Promise.resolve(),
+      dispose: () => Promise.resolve(),
+      session: () =>
+        Promise.resolve({
+          id: 'agy-err',
+          configure: () => Promise.resolve(),
+          prompt: () => Promise.reject(new Error('boom')),
+        }),
+    };
+
+    const failingModel = createLanguageModel('gemini-4-neon', modelContext(failingRuntime));
+    const failed = await failingModel.doStream(call('hi', { [SESSION_HEADER]: 'ses_err' }));
+
+    await expect(collect(failed.stream)).resolves.toContainEqual({ type: 'error', error: new Error('boom') });
+
+    const cancellingRuntime: AgyRuntime = {
+      catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
+      watchCatalog: () => () => {},
+      existing: () => undefined,
+      forget: () => Promise.resolve(),
+      dispose: () => Promise.resolve(),
+      session: () =>
+        Promise.resolve({
+          id: 'agy-cancel',
+          configure: () => Promise.resolve(),
+          prompt: (_blocks, onUpdate, signal) => {
+            promptSignal = signal;
+
+            return new Promise((resolve) => {
+              signal?.addEventListener('abort', () => {
+                // Emitting after stream cancel should be ignored without throwing.
+                onUpdate({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'late' } });
+                resolve({ stopReason: 'cancelled' });
+              });
+            });
+          },
+        }),
+    };
+
+    const controller = new AbortController();
+    const abortModel = createLanguageModel('gemini-4-neon', modelContext(cancellingRuntime));
+    const aborted = await abortModel.doStream({
+      ...call('hi', { [SESSION_HEADER]: 'ses_abort' }),
+      abortSignal: controller.signal,
+    });
+
+    controller.abort();
+
+    const abortedParts = await collect(aborted.stream);
+
+    expect(promptSignal?.aborted).toBe(true);
+    expect(abortedParts.at(-1)).toMatchObject({ type: 'finish', finishReason: { raw: 'cancelled' } });
+
+    const cancelled = await abortModel.doStream(call('hi', { [SESSION_HEADER]: 'ses_cancel' }));
+    const reader = cancelled.stream.getReader();
+
+    await reader.cancel();
+
+    expect(promptSignal?.aborted).toBe(true);
   });
 });

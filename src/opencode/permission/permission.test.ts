@@ -36,6 +36,38 @@ describe('permissionCheckFor', () => {
       permissionCheckFor({ sessionId: 's1', toolCall: { toolCallId: 't1', title: 'Switch to plan mode' }, options: OPTIONS }),
     ).toMatchObject({ action: 'antigravity', resources: ['Switch to plan mode'], metadata: { kind: 'other' } });
   });
+
+  it('falls back to kind, path, url and title when fields are missing or non-string', () => {
+    expect(permissionCheckFor({ sessionId: 's1', toolCall: { toolCallId: 't1', kind: 'execute' }, options: OPTIONS })).toEqual({
+      action: 'shell',
+      resources: ['execute'],
+      metadata: { title: 'execute', kind: 'execute' },
+    });
+
+    expect(
+      permissionCheckFor({
+        sessionId: 's1',
+        toolCall: { toolCallId: 't2', kind: 'read', rawInput: { path: '/repo/a.txt' } },
+        options: OPTIONS,
+      }),
+    ).toMatchObject({ action: 'read', resources: ['/repo/a.txt'] });
+
+    expect(
+      permissionCheckFor({
+        sessionId: 's1',
+        toolCall: { toolCallId: 't3', kind: 'fetch', rawInput: { path: '', url: 'https://example.com' } },
+        options: OPTIONS,
+      }),
+    ).toMatchObject({ action: 'webfetch', resources: ['https://example.com'] });
+
+    expect(
+      permissionCheckFor({
+        sessionId: 's1',
+        toolCall: { toolCallId: 't4', kind: 'read', title: 'Read file', rawInput: { path: 123 } },
+        options: OPTIONS,
+      }),
+    ).toMatchObject({ action: 'read', resources: ['Read file'] });
+  });
 });
 
 describe('answerPermission', () => {

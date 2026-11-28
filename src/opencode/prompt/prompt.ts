@@ -71,10 +71,12 @@ export async function toAcpPrompt(prompt: readonly PromptMessage[], stageFile: S
         continue;
       }
 
-      const block = part.type === 'text' ? textBlock(part.text) : await fileBlock(part, stageFile);
-
-      if (block) {
-        blocks.push(block);
+      if (part.type === 'text') {
+        if (part.text.length > 0) {
+          blocks.push({ type: 'text', text: part.text });
+        }
+      } else {
+        blocks.push(await fileBlock(part, stageFile));
       }
     }
   }
@@ -98,11 +100,7 @@ export function backgroundCommand(blocks: readonly ContentBlock[]): string | und
   return name !== undefined && BACKGROUND_COMMANDS.has(name) ? name : undefined;
 }
 
-function textBlock(text: string): ContentBlock | undefined {
-  return text.length > 0 ? { type: 'text', text } : undefined;
-}
-
-async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentBlock | undefined> {
+async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentBlock> {
   const { data, mediaType, filename } = part;
 
   if (data instanceof URL) {

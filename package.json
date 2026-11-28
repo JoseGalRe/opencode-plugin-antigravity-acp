@@ -36,6 +36,7 @@
     "prepare": "vp config --no-agent",
     "build": "vp pack",
     "test": "vp test",
+    "test:coverage": "vp test --coverage",
     "lint:check": "vp lint",
     "lint:fix": "vp lint --fix",
     "format:check": "vp format --check",
@@ -47,8 +48,9 @@
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.12.0",
-    "@opencode/plugin": "2.4.1",
-    "@types/node": "22.20.5",
+    "@opencode/plugin": "2.4.2",
+    "@types/node": "26.6.11",
+    "@vitest/coverage-v8": "5.1.1",
     "cspell": "10.5.2",
     "vite-plus": "1.8.0",
     "zod": "4.6.7"

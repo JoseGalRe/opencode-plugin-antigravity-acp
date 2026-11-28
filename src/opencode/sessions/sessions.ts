@@ -45,11 +45,9 @@ export function rememberSession(sessions: Map<string, string>, sessionID: string
 }
 
 function trim(sessions: Map<string, string>): void {
-  while (sessions.size > MAX_SAVED_SESSIONS) {
-    const oldest = sessions.keys().next().value;
-
-    if (oldest === undefined) {
-      break;
+  for (const oldest of sessions.keys()) {
+    if (sessions.size <= MAX_SAVED_SESSIONS) {
+      return;
     }
 
     sessions.delete(oldest);

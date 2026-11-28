@@ -35,10 +35,13 @@ describe('toAcpPrompt', () => {
       {
         role: 'user',
         content: [
+          { type: 'text', text: '' },
           { type: 'text', text: 'look' },
           { type: 'file', mediaType: 'image/png', data: new Uint8Array([1, 2, 3]) },
           { type: 'file', mediaType: 'text/plain', filename: 'notes.txt', data: Buffer.from('hi').toString('base64') },
+          { type: 'file', mediaType: 'application/json', data: Buffer.from('{}') },
           { type: 'file', mediaType: 'application/pdf', data: new URL('https://example.com/a.pdf') },
+          { type: 'file', mediaType: 'application/pdf', filename: 'doc.pdf', data: new URL('https://example.com/b.pdf') },
         ],
       },
     ];
@@ -47,10 +50,17 @@ describe('toAcpPrompt', () => {
       { type: 'text', text: 'look' },
       { type: 'image', mimeType: 'image/png', data: 'AQID' },
       { type: 'resource', resource: { uri: 'file:///notes.txt', mimeType: 'text/plain', text: 'hi' } },
+      { type: 'resource', resource: { uri: 'file:///attachment', mimeType: 'application/json', text: '{}' } },
       {
         type: 'resource_link',
         uri: 'https://example.com/a.pdf',
         name: 'https://example.com/a.pdf',
+        mimeType: 'application/pdf',
+      },
+      {
+        type: 'resource_link',
+        uri: 'https://example.com/b.pdf',
+        name: 'doc.pdf',
         mimeType: 'application/pdf',
       },
     ]);
@@ -68,7 +78,10 @@ describe('toAcpPrompt', () => {
     const prompt: PromptMessage[] = [
       {
         role: 'user',
-        content: [{ type: 'file', mediaType: 'application/pdf', filename: 'report.pdf', data: 'JVBERg==' }],
+        content: [
+          { type: 'file', mediaType: 'application/pdf', filename: 'report.pdf', data: 'JVBERg==' },
+          { type: 'file', mediaType: 'application/pdf', data: 'JVBERg==' },
+        ],
       },
     ];
 
@@ -79,8 +92,17 @@ describe('toAcpPrompt', () => {
         name: 'report.pdf',
         mimeType: 'application/pdf',
       },
+      {
+        type: 'resource_link',
+        uri: 'file:///tmp/opencode-antigravity-x/1-report.pdf',
+        name: '1-report.pdf',
+        mimeType: 'application/pdf',
+      },
     ]);
-    expect(staged).toEqual([{ data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: 'report.pdf' }]);
+    expect(staged).toEqual([
+      { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: 'report.pdf' },
+      { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: undefined },
+    ]);
   });
 
   it('leaves out the checkpoint OpenCode replays after a compaction, whole or split', async () => {

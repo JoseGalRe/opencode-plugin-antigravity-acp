@@ -74,11 +74,7 @@ export function createCompactionReasons(): CompactionReasons {
       return new Promise((resolve) => {
         const settle = (reason: CompactionReason | undefined) => {
           clearTimeout(timer);
-
-          if (waiting.get(sessionID) === settle) {
-            waiting.delete(sessionID);
-          }
-
+          waiting.delete(sessionID);
           resolve(reason);
         };
 

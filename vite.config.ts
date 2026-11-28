@@ -83,6 +83,7 @@ export default defineConfig({
         rules: {
           'typescript/restrict-template-expressions': 'off',
           'typescript/no-base-to-string': 'off',
+          'typescript/no-unsafe-type-assertion': 'off',
           'eslint/no-shadow': 'off',
         },
       },
@@ -104,12 +105,15 @@ export default defineConfig({
   },
   test: {
     coverage: {
+      include: ['src/**/*.ts', 'scripts/release-lib.ts'],
       exclude: [
         '**/node_modules/**',
         '**/build/**',
         '**/dist/**',
         '**/.{git,cache,output,temp}/**',
-        '**/{*-test,*-types,index}.{js,ts,jsx,tsx}',
+        '**/*.test.ts',
+        '**/*.types.ts',
+        'src/index.ts',
         '**/*.json',
       ],
       thresholds: {

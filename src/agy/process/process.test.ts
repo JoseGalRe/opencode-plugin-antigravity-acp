@@ -50,6 +50,9 @@ describe('spawnAgy', () => {
 
     await expect(agy.exited).resolves.toMatchObject({ signal: 'SIGTERM' });
     expect(stderr).toContain('fake-agy started with: acp --disable-telemetry');
+
+    // Killing an already exited process is a no-op.
+    agy.kill();
   });
 
   it('rejects `exited` when the command cannot start', async () => {

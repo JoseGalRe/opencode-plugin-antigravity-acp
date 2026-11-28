@@ -1,0 +1,555 @@
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, afterEach, describe, expect, it, vi } from 'vite-plus/test';
+
+import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/language-model.types.ts';
+
+import { setup } from './setup.ts';
+
+import type { StreamPart } from '../../opencode/ai-sdk/ai-sdk.types.ts';
+import type { Plugin } from '@opencode/plugin';
+import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
+import type { SessionHooks } from '@opencode/plugin/promise/session';
+
+const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
+const SDK_URL = import.meta.resolve('@agentclientprotocol/sdk');
+
+const DIRECTORY = realpathSync(tmpdir());
+const BIN_DIR = mkdtempSync(join(DIRECTORY, 'opencode-setup-test-'));
+
+function makeExecutable(name: string, script: string): string {
+  const path = join(BIN_DIR, name);
+
+  writeFileSync(path, script, 'utf8');
+  chmodSync(path, 0o755);
+
+  return path;
+}
+
+const FAKE_AGY_BIN = makeExecutable(
+  'fake-agy',
+  `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_AGY)} "$@"\n`,
+);
+
+const QUIET_AGY_SCRIPT = join(BIN_DIR, 'quiet-agy.mjs');
+
+writeFileSync(
+  QUIET_AGY_SCRIPT,
+  `import { Readable, Writable } from 'node:stream';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from ${JSON.stringify(SDK_URL)};
+
+const stream = ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin));
+
+agent()
+  .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+  .onRequest('session/new', () => ({ sessionId: 'quiet-1', configOptions: [] }))
+  .onRequest('session/resume', () => ({ configOptions: [] }))
+  .onRequest('session/close', () => ({}))
+  .onRequest('session/set_config_option', () => ({ configOptions: [] }))
+  .onRequest('session/prompt', async ({ params, client }) => {
+    await client.notify('session/update', {
+      sessionId: params.sessionId,
+      update: { sessionUpdate: 'usage_update', used: 10, size: 1000 },
+    });
+    return { stopReason: 'end_turn' };
+  })
+  .connect(stream);
+`,
+  'utf8',
+);
+
+const QUIET_AGY_BIN = makeExecutable(
+  'quiet-agy',
+  `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(QUIET_AGY_SCRIPT)} "$@"\n`,
+);
+
+afterAll(() => {
+  rmSync(BIN_DIR, { recursive: true, force: true });
+});
+
+type CompactionEvent =
+  | { type: 'session.compaction.started'; data: { sessionID: string; reason: 'manual' | 'auto' } }
+  | { type: 'session.compaction.ended'; data: { sessionID: string } }
+  | { type: 'session.compaction.failed'; data: { sessionID: string } };
+
+type Harness = {
+  context: Plugin.Context;
+  storage: Map<string, unknown>;
+  reloads: number;
+  addedProviders: unknown[];
+  aisdkHooks: {
+    sdk?: ((input: AISDKHooks['sdk']) => void) | undefined;
+    language?: ((input: AISDKHooks['language']) => void) | undefined;
+  };
+  sessionHooks: {
+    'model.request'?: ((event: SessionHooks['model.request']) => Promise<void> | void) | undefined;
+    'title'?: ((event: SessionHooks['title']) => Promise<void> | void) | undefined;
+    'compaction'?: ((event: SessionHooks['compaction']) => Promise<void> | void) | undefined;
+    'retry'?: ((event: SessionHooks['retry']) => void) | undefined;
+  };
+  emitEvent: (event: CompactionEvent) => void;
+  failEvents: (error: Error) => void;
+  setPermissionResult: (allow: boolean) => void;
+  setSessionParent: (parentID: string | undefined) => void;
+  setSessionMessages: (messages: Array<{ type: string; text?: string }> | Error) => void;
+};
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    const cleanup = cleanups.pop();
+
+    await cleanup?.();
+  }
+
+  vi.restoreAllMocks();
+});
+
+function createHarness(
+  overrides: {
+    options?: Record<string, unknown>;
+    initialStorage?: Record<string, unknown>;
+    failStorageGet?: boolean;
+    failStorageSet?: boolean;
+    failTransform?: boolean;
+    failReload?: boolean;
+  } = {},
+): Harness {
+  const storage = new Map<string, unknown>(Object.entries(overrides.initialStorage ?? {}));
+  const addedProviders: unknown[] = [];
+  const aisdkHooks: Harness['aisdkHooks'] = {};
+  const sessionHooks: Harness['sessionHooks'] = {};
+
+  let allowPermission = true;
+  let parentID: string | undefined;
+  let sessionMessages: Array<{ type: string; text?: string }> | Error = [];
+  let reloads = 0;
+
+  const eventQueue: CompactionEvent[] = [];
+
+  let nextEvent: ((result: IteratorResult<CompactionEvent>) => void) | undefined;
+  let rejectEvent: ((error: Error) => void) | undefined;
+
+  const context = {
+    options: {
+      command: FAKE_AGY_BIN,
+      args: [],
+      idleTimeout: 0,
+      ...overrides.options,
+    },
+    location: { directory: DIRECTORY },
+    storage: {
+      get: (key: string) =>
+        overrides.failStorageGet ? Promise.reject(new Error('storage get failed')) : Promise.resolve(storage.get(key)),
+      set: (key: string, value: unknown) => {
+        if (overrides.failStorageSet) {
+          return Promise.reject(new Error('storage set failed'));
+        }
+
+        storage.set(key, value);
+
+        return Promise.resolve();
+      },
+    },
+    permission: {
+      assert: () => (allowPermission ? Promise.resolve() : Promise.reject(new Error('denied'))),
+    },
+    provider: {
+      transform: async (fn: (editor: { add: (provider: unknown) => void }) => void) => {
+        if (overrides.failTransform) {
+          throw new Error('transform failed');
+        }
+
+        fn({ add: (provider) => addedProviders.push(provider) });
+      },
+      reload: () => {
+        if (overrides.failReload) {
+          return Promise.reject(new Error('reload failed'));
+        }
+
+        reloads += 1;
+
+        return Promise.resolve();
+      },
+    },
+    aisdk: {
+      hook: (name: 'sdk' | 'language', callback: unknown) => {
+        if (name === 'sdk') {
+          aisdkHooks.sdk = callback as Harness['aisdkHooks']['sdk'];
+        } else {
+          aisdkHooks.language = callback as Harness['aisdkHooks']['language'];
+        }
+
+        return Promise.resolve();
+      },
+    },
+    session: {
+      hook: (name: keyof Harness['sessionHooks'], callback: unknown) => {
+        sessionHooks[name] = callback as never;
+
+        return Promise.resolve();
+      },
+      get: () => Promise.resolve({ parentID }),
+      context: () => (sessionMessages instanceof Error ? Promise.reject(sessionMessages) : Promise.resolve(sessionMessages)),
+    },
+    event: {
+      subscribe: ({ signal }: { signal: AbortSignal }) => ({
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            if (signal.aborted) {
+              return Promise.reject(new Error('aborted'));
+            }
+
+            const queued = eventQueue.shift();
+
+            if (queued) {
+              return Promise.resolve({ value: queued, done: false });
+            }
+
+            return new Promise<IteratorResult<CompactionEvent>>((resolve, reject) => {
+              const onAbort = () => {
+                nextEvent = undefined;
+                rejectEvent = undefined;
+                reject(new Error('aborted'));
+              };
+
+              signal.addEventListener('abort', onAbort, { once: true });
+
+              nextEvent = (result) => {
+                signal.removeEventListener('abort', onAbort);
+                resolve(result);
+              };
+
+              rejectEvent = (error) => {
+                signal.removeEventListener('abort', onAbort);
+                reject(error);
+              };
+            });
+          },
+        }),
+      }),
+    },
+  } as unknown as Plugin.Context;
+
+  return {
+    context,
+    storage,
+    get reloads() {
+      return reloads;
+    },
+    addedProviders,
+    aisdkHooks,
+    sessionHooks,
+    emitEvent: (event) => {
+      if (nextEvent) {
+        const resolve = nextEvent;
+
+        nextEvent = undefined;
+        rejectEvent = undefined;
+        resolve({ value: event, done: false });
+      } else {
+        eventQueue.push(event);
+      }
+    },
+    failEvents: (error) => {
+      const reject = rejectEvent;
+
+      nextEvent = undefined;
+      rejectEvent = undefined;
+      reject?.(error);
+    },
+    setPermissionResult: (allow) => {
+      allowPermission = allow;
+    },
+    setSessionParent: (next) => {
+      parentID = next;
+    },
+    setSessionMessages: (messages) => {
+      sessionMessages = messages;
+    },
+  };
+}
+
+async function collect(stream: ReadableStream<StreamPart>): Promise<StreamPart[]> {
+  const parts: StreamPart[] = [];
+
+  for await (const part of stream) {
+    parts.push(part);
+  }
+
+  return parts;
+}
+
+describe('setup', () => {
+  it('discovers models on first start, wires all hooks, runs turns with permissions and compacts', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const harness = createHarness({ options: { autoCompact: '80%' } });
+    const cleanup = await setup(harness.context);
+
+    cleanups.push(cleanup);
+
+    expect(harness.addedProviders).toHaveLength(1);
+    expect(harness.reloads).toBe(1);
+    expect(harness.storage.get('catalog')).toMatchObject({
+      models: [
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+      ],
+      thoughtLevels: ['low', 'high'],
+    });
+
+    // sdk and language hooks return the same cached LanguageModel instance.
+    const sdkInput = {} as AISDKHooks['sdk'];
+
+    harness.aisdkHooks.sdk?.(sdkInput);
+
+    const modelA = sdkInput.sdk?.languageModel('gemini-4-neon');
+    const langInput = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+    harness.aisdkHooks.language?.(langInput);
+
+    expect(modelA).toBeDefined();
+    expect(langInput.language).toBe(modelA);
+
+    // model.request hook: refuses generate and subagents, sets session and valid variant headers.
+    await expect(
+      harness.sessionHooks['model.request']?.({
+        kind: 'generate',
+        sessionID: 'ses_1',
+        headers: {},
+        model: {},
+      } as unknown as SessionHooks['model.request']),
+    ).rejects.toThrow('background generation');
+
+    harness.setSessionParent('ses_parent');
+
+    await expect(
+      harness.sessionHooks['model.request']?.({
+        kind: 'primary',
+        sessionID: 'ses_sub',
+        headers: {},
+        model: {},
+      } as unknown as SessionHooks['model.request']),
+    ).rejects.toThrow('subagents');
+
+    harness.setSessionParent(undefined);
+
+    const primaryEvent = {
+      kind: 'primary',
+      sessionID: 'ses_1',
+      headers: {},
+      model: { variant: 'high' },
+    } as unknown as SessionHooks['model.request'];
+
+    await harness.sessionHooks['model.request']?.(primaryEvent);
+    expect(primaryEvent.headers).toEqual({ [SESSION_HEADER]: 'ses_1', [VARIANT_HEADER]: 'high' });
+
+    const titleRequestEvent = {
+      kind: 'title',
+      sessionID: 'ses_1',
+      headers: {},
+      model: { variant: 'default' },
+    } as unknown as SessionHooks['model.request'];
+
+    await harness.sessionHooks['model.request']?.(titleRequestEvent);
+    expect(titleRequestEvent.headers).toEqual({ [SESSION_HEADER]: 'ses_1' });
+
+    // retry hook disables automatic retries.
+    const retryEvent = {} as SessionHooks['retry'];
+
+    harness.sessionHooks.retry?.(retryEvent);
+    expect(retryEvent.decision).toEqual({ retry: false });
+
+    // title hook: short message, long truncated message, fallback when empty, and error fallback.
+    harness.setSessionMessages([
+      { type: 'assistant', text: 'ignored' },
+      { type: 'user', text: '   ' },
+      { type: 'user', text: '  Fix the tests  ' },
+    ]);
+
+    const shortTitle = { sessionID: 'ses_1' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(shortTitle);
+    expect(shortTitle.result).toBe('Fix the tests');
+
+    harness.setSessionMessages([{ type: 'user', text: 'A'.repeat(80) }]);
+
+    const longTitle = { sessionID: 'ses_1' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(longTitle);
+    expect(longTitle.result).toBe(`${'A'.repeat(59)}…`);
+
+    harness.setSessionMessages([]);
+
+    const emptyTitle = { sessionID: 'ses_1' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(emptyTitle);
+    expect(emptyTitle.result).toBe('Antigravity session');
+
+    harness.setSessionMessages(new Error('cannot read'));
+
+    const failedTitle = { sessionID: 'ses_1' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(failedTitle);
+    expect(failedTitle.result).toBe('Antigravity session');
+
+    // Run a turn with permission allowed, then a turn with permission denied (covers both branches + learnContextWindow + learnSessionId).
+    const firstTurn = await modelA?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'needs permission' }] }],
+      headers: { [SESSION_HEADER]: 'ses_1' },
+    });
+
+    if (firstTurn) {
+      await collect(firstTurn.stream);
+    }
+
+    harness.setPermissionResult(false);
+
+    const secondTurn = await modelA?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'needs permission' }] }],
+      headers: { [SESSION_HEADER]: 'ses_1' },
+    });
+
+    if (secondTurn) {
+      await collect(secondTurn.stream);
+    }
+
+    // Compaction hook: auto stays local; manual on unknown session stays local; manual on active session runs /compact.
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_1', reason: 'auto' } });
+
+    const autoCompact = { sessionID: 'ses_1' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(autoCompact);
+    expect(autoCompact.result?.summary).toContain('keeps the context');
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_unknown', reason: 'manual' } });
+
+    const unknownCompact = { sessionID: 'ses_unknown' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(unknownCompact);
+    expect(unknownCompact.result?.summary).toContain('keeps the context');
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_1', reason: 'manual' } });
+
+    const manualCompact = { sessionID: 'ses_1' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(manualCompact);
+    expect(manualCompact.result?.summary).toContain('Conversation compacted.');
+
+    harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_1' } });
+  });
+
+  it('uses a saved catalog without starting agy, resumes saved sessions for manual compaction, and logs errors', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const harness = createHarness({
+      initialStorage: {
+        catalog: {
+          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', contextWindow: 1_048_576 }],
+          thoughtLevels: ['low', 'high'],
+        },
+        sessions: { ses_saved: 'fake-session-99999-1' },
+      },
+      failStorageSet: true,
+      failReload: true,
+    });
+
+    const cleanup = await setup(harness.context);
+
+    cleanups.push(cleanup);
+
+    // Saved catalog skips discovery on startup.
+    expect(harness.reloads).toBe(0);
+
+    // Manual compaction on a session not yet in runtime resumes it via savedSessionId.
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_saved', reason: 'manual' } });
+
+    const resumedCompact = { sessionID: 'ses_saved' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(resumedCompact);
+    expect(resumedCompact.result?.summary).toContain('Conversation compacted.');
+
+    // Triggering a session mapping save error and catalog reload error logs without throwing.
+    const langInput = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+    harness.aisdkHooks.language?.(langInput);
+
+    const turn = await langInput.language?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      headers: { [SESSION_HEADER]: 'ses_new' },
+    });
+
+    if (turn) {
+      await collect(turn.stream);
+    }
+
+    // Failing the event stream while not aborted logs the error.
+    harness.failEvents(new Error('stream dropped'));
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('stopped following compactions'), expect.any(Error));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not save the agy session mapping'), expect.any(Error));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not register the models agy offers'), expect.any(Error));
+  });
+
+  it('cleans up when registration fails, and logs when first discovery fails or returns empty compaction text', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // Registration failure cleans up and rethrows.
+    const failingReg = createHarness({ failTransform: true });
+
+    await expect(setup(failingReg.context)).rejects.toThrow('transform failed');
+
+    // First discovery failure (bad command + failing storage.get) logs without failing setup.
+    const failingDiscovery = createHarness({
+      options: { command: '/nonexistent/agy', args: [] },
+      failStorageGet: true,
+    });
+
+    const cleanupBad = await setup(failingDiscovery.context);
+
+    cleanups.push(cleanupBad);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the models agy offers'), expect.any(Error));
+
+    const quiet = createHarness({
+      options: { command: QUIET_AGY_BIN, args: [], idleTimeout: '50ms' },
+      initialStorage: { sessions: { ses_quiet: 'quiet-1' } },
+    });
+
+    const cleanupQuiet = await setup(quiet.context);
+
+    cleanups.push(cleanupQuiet);
+
+    // Run a turn while catalog has no models so learnContextWindow returns undefined.
+    const langInput = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+    quiet.aisdkHooks.language?.(langInput);
+
+    const turn = await langInput.language?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+      headers: { [SESSION_HEADER]: 'ses_quiet' },
+    });
+
+    if (turn) {
+      await collect(turn.stream);
+    }
+
+    // Manual compaction with empty text uses AGY_COMPACTION_SUMMARY directly.
+    quiet.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_quiet', reason: 'manual' } });
+
+    const quietCompact = { sessionID: 'ses_quiet' } as SessionHooks['compaction'];
+
+    await quiet.sessionHooks.compaction?.(quietCompact);
+    expect(quietCompact.result?.summary).toBe('Antigravity compacted this conversation in its own session.');
+
+    // Let idleTimeout fire so `log` is also exercised without a `detail` argument.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(warn).toHaveBeenCalledWith('[antigravity] agy acp idle; closing process', '');
+  });
+});

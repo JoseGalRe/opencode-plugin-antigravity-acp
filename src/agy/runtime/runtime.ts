@@ -49,14 +49,16 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   function scheduleIdle(): void {
     clearIdleTimer();
 
-    if (idleTimeout <= 0 || activeOperations > 0 || !connection) {
+    const current = connection;
+
+    if (idleTimeout <= 0 || activeOperations > 0 || !current) {
       return;
     }
 
     idleTimer = setTimeout(() => {
       idleTimer = undefined;
 
-      void closeIdle();
+      void closeIdle(current);
     }, idleTimeout);
     idleTimer.unref();
   }
@@ -81,21 +83,15 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     sessions.clear();
   }
 
-  async function closeIdle(): Promise<void> {
-    if (activeOperations > 0 || !connection) {
-      return;
-    }
-
-    const current = connection;
-
+  async function closeIdle(current: Promise<AgyConnection>): Promise<void> {
     generation += 1;
     reset();
     options.log('agy acp idle; closing process');
 
-    const { agy, client } = await current.catch(() => ({ agy: undefined, client: undefined }));
+    const { agy, client } = await current;
 
-    client?.close();
-    agy?.kill();
+    client.close();
+    agy.kill();
   }
 
   function announce(configOptions: readonly SessionConfigOption[] | null | undefined): AgyCatalog {
