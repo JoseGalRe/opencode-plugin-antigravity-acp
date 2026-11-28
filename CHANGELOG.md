@@ -1,5 +1,12 @@
 # opencode-plugin-antigravity-acp
 
+## 0.6.2
+
+### Patch Changes
+
+- Preserved the prompt cache read/write ratio when capping multi-step turn usage to `usage_update.used`, so the
+  session's prompt cache percentage stays accurate instead of dropping to `0.0%` after turns with tool calls.
+
 ## 0.6.1
 
 ### Patch Changes
