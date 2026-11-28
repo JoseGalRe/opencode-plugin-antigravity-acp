@@ -1,5 +1,14 @@
 # opencode-plugin-antigravity-acp
 
+## 0.6.1
+
+### Patch Changes
+
+- Replaced the Mermaid sequence diagram in the README with an ASCII diagram so it renders cleanly on npm as well as
+  GitHub.
+- Expanded the test suite to 100% coverage across every source file (`statements`, `branches`, `functions`, `lines`)
+  and added `pnpm test:coverage`.
+
 ## 0.6.0
 
 ### Minor Changes
