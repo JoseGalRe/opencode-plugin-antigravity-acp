@@ -1,5 +1,21 @@
 # opencode-plugin-antigravity-acp
 
+## 0.6.0
+
+### Minor Changes
+
+- Conversations survive restarts: the plugin saves each OpenCode session's ACP session ID and reopens it with
+  `session/resume` on the next turn (or manual `/compact`), falling back to a new session if resuming fails.
+- `agy acp` now closes automatically after 10 minutes with no active turns, freeing its memory and child MCP servers
+  while idle, and restarts transparently on the next turn. Configure the delay with the new `idleTimeout` option
+  (`"30s"`, `"10m"`, `"1h"`, or `0` to disable).
+
+### Patch Changes
+
+- Token counts on multi-step turns (with tool calls) no longer exceed the context window: when `agy`'s cumulative
+  per-turn usage sums multiple internal model calls, the plugin caps it to the actual context occupancy from
+  `usage_update` so OpenCode's context percentage stays accurate.
+
 ## 0.5.0
 
 ### Minor Changes
