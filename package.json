@@ -42,7 +42,7 @@
     "format:check": "vp format --check",
     "format:fix": "vp format",
     "cspell:check": "cspell lint",
-    "ready": "vp check && vp test",
+    "ready": "vp check && vp test --coverage",
     "smoke": "node scripts/smoke-agy.ts --session",
     "release": "node scripts/release.ts"
   },
