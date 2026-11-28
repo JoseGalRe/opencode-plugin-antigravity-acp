@@ -157,7 +157,7 @@ describe('createTurnTranslator', () => {
 
     expect(translator.finish(response).at(-1)).toMatchObject({
       usage: {
-        inputTokens: { total: 140_000, noCache: 140_000, cacheRead: undefined, cacheWrite: undefined },
+        inputTokens: { total: 140_000, noCache: 13_548, cacheRead: 126_452, cacheWrite: 0 },
         outputTokens: { total: 10_000, text: 2_000, reasoning: 8_000 },
       },
     });
@@ -179,7 +179,18 @@ describe('createTurnTranslator', () => {
 
     expect(translator.finish(response).at(-1)).toMatchObject({
       usage: {
-        inputTokens: { total: 5_000, noCache: 5_000, cacheRead: undefined, cacheWrite: undefined },
+        inputTokens: { total: 5_000, noCache: 833, cacheRead: 4_167, cacheWrite: undefined },
+        outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      },
+    });
+
+    const zeroInput = createTurnTranslator();
+    const zeroResponse = { stopReason: 'end_turn', usage: { inputTokens: 0, outputTokens: 200 } } as const;
+
+    zeroInput.update({ sessionUpdate: 'usage_update', used: 100, size: 1_048_576 });
+    expect(zeroInput.finish(zeroResponse).at(-1)).toMatchObject({
+      usage: {
+        inputTokens: { total: 100, noCache: 100, cacheRead: undefined, cacheWrite: undefined },
         outputTokens: { total: undefined, text: undefined, reasoning: undefined },
       },
     });

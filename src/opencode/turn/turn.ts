@@ -170,7 +170,7 @@ function usageOf(usage: TurnUsage | undefined, contextTokens: number | undefined
   if (contextTokens !== undefined && inputTotal + outputTokens > contextTokens) {
     if (outputTokens > contextTokens) {
       return {
-        inputTokens: { total: contextTokens, noCache: contextTokens, cacheRead: undefined, cacheWrite: undefined },
+        inputTokens: scaledInput(contextTokens, inputTotal, cachedReadTokens, cachedWriteTokens),
         outputTokens: { total: undefined, text: undefined, reasoning: undefined },
       };
     }
@@ -178,7 +178,7 @@ function usageOf(usage: TurnUsage | undefined, contextTokens: number | undefined
     const input = contextTokens - outputTokens;
 
     return {
-      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
+      inputTokens: scaledInput(input, inputTotal, cachedReadTokens, cachedWriteTokens),
       outputTokens: {
         total: outputTokens,
         text: thoughtTokens === undefined ? outputTokens : Math.max(0, outputTokens - thoughtTokens),
@@ -200,6 +200,29 @@ function usageOf(usage: TurnUsage | undefined, contextTokens: number | undefined
       reasoning: thoughtTokens,
     },
   };
+}
+
+function scaledInput(
+  budget: number,
+  inputTotal: number,
+  cachedReadTokens: number | undefined,
+  cachedWriteTokens: number | undefined,
+): FinishUsage['inputTokens'] {
+  if (inputTotal === 0) {
+    return { total: budget, noCache: budget, cacheRead: undefined, cacheWrite: undefined };
+  }
+
+  const cacheRead = cachedReadTokens === undefined ? undefined : Math.round((budget * cachedReadTokens) / inputTotal);
+  const cacheReadCount = cacheRead ?? 0;
+
+  const cacheWrite =
+    cachedWriteTokens === undefined
+      ? undefined
+      : Math.min(budget - cacheReadCount, Math.round((budget * cachedWriteTokens) / inputTotal));
+
+  const noCache = budget - cacheReadCount - (cacheWrite ?? 0);
+
+  return { total: budget, noCache, cacheRead, cacheWrite };
 }
 
 function readTurnUsage(response: PromptResponse): TurnUsage | undefined {
