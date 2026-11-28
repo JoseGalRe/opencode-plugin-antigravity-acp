@@ -148,8 +148,13 @@ export function createTurnTranslator(): TurnTranslator {
  * Builds the AI SDK usage OpenCode records. OpenCode 2.4.1 counts a message's input from `inputTokens.noCache`, not
  * from `total`, so every count goes where it reads it.
  *
+ * On multi-step turns (with tool calls), `agy`'s `PromptResponse.usage` sums every internal model call, which can
+ * exceed the context window, while `usage_update.used` (`contextTokens`) is the current context occupancy. When the
+ * turn's summed counts exceed `contextTokens`, report `contextTokens` so OpenCode's context percentage stays accurate.
+ *
  * @param usage The turn's counts from `agy`, when it sent them.
- * @param contextTokens The context used, from the turn's last `usage_update`: the input when there are no counts.
+ * @param contextTokens The context used, from the turn's last `usage_update`: the input when there are no counts, and
+ * the ceiling when `usage` is a multi-step sum.
  */
 function usageOf(usage: TurnUsage | undefined, contextTokens: number | undefined): FinishUsage {
   if (!usage) {
@@ -160,10 +165,31 @@ function usageOf(usage: TurnUsage | undefined, contextTokens: number | undefined
   }
 
   const { inputTokens, outputTokens, thoughtTokens, cachedReadTokens, cachedWriteTokens } = usage;
+  const inputTotal = inputTokens + (cachedReadTokens ?? 0) + (cachedWriteTokens ?? 0);
+
+  if (contextTokens !== undefined && inputTotal + outputTokens > contextTokens) {
+    if (outputTokens > contextTokens) {
+      return {
+        inputTokens: { total: contextTokens, noCache: contextTokens, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      };
+    }
+
+    const input = contextTokens - outputTokens;
+
+    return {
+      inputTokens: { total: input, noCache: input, cacheRead: undefined, cacheWrite: undefined },
+      outputTokens: {
+        total: outputTokens,
+        text: thoughtTokens === undefined ? outputTokens : Math.max(0, outputTokens - thoughtTokens),
+        reasoning: thoughtTokens,
+      },
+    };
+  }
 
   return {
     inputTokens: {
-      total: inputTokens + (cachedReadTokens ?? 0) + (cachedWriteTokens ?? 0),
+      total: inputTotal,
       noCache: inputTokens,
       cacheRead: cachedReadTokens,
       cacheWrite: cachedWriteTokens,

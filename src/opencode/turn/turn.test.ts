@@ -136,4 +136,52 @@ describe('createTurnTranslator', () => {
 
     expect(translator.finish(response).at(-1)).toMatchObject({ usage: { inputTokens: { total: 300, noCache: 300 } } });
   });
+
+  it('caps multi-step cumulative usage to the context occupancy from usage_update', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({ sessionUpdate: 'usage_update', used: 150_000, size: 1_048_576 });
+
+    // A multi-step turn where agy sums every internal model call (1.55M total) while the context window holds 150k.
+    const response = {
+      stopReason: 'end_turn',
+      usage: {
+        inputTokens: 150_000,
+        outputTokens: 10_000,
+        cachedReadTokens: 1_400_000,
+        cachedWriteTokens: 0,
+        thoughtTokens: 8_000,
+        totalTokens: 1_560_000,
+      },
+    } as const;
+
+    expect(translator.finish(response).at(-1)).toMatchObject({
+      usage: {
+        inputTokens: { total: 140_000, noCache: 140_000, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: 10_000, text: 2_000, reasoning: 8_000 },
+      },
+    });
+  });
+
+  it('falls back to usage_update when cumulative output exceeds the post-compaction context', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({ sessionUpdate: 'usage_update', used: 5_000, size: 1_048_576 });
+
+    const response = {
+      stopReason: 'end_turn',
+      usage: {
+        inputTokens: 100_000,
+        outputTokens: 12_000,
+        cachedReadTokens: 500_000,
+      },
+    } as const;
+
+    expect(translator.finish(response).at(-1)).toMatchObject({
+      usage: {
+        inputTokens: { total: 5_000, noCache: 5_000, cacheRead: undefined, cacheWrite: undefined },
+        outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+      },
+    });
+  });
 });
