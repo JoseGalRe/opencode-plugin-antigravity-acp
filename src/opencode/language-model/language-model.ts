@@ -87,6 +87,8 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
             const response = await session.prompt(prompt, onUpdate, turn.signal);
 
             emit(translator.finish(response));
+
+            context.onTurnEnd?.(sessionID, session);
           } catch (error: unknown) {
             emit([{ type: 'error', error }]);
           } finally {

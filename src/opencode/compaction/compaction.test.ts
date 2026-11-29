@@ -50,6 +50,7 @@ describe('compactAgySession', () => {
 
         return { stopReason: 'cancelled' };
       },
+      title: () => Promise.resolve(undefined),
     };
 
     await expect(compactAgySession(session)).rejects.toThrow('cancelled');

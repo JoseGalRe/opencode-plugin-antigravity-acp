@@ -159,4 +159,34 @@ describe('createAgyRuntime edge cases', () => {
     expect(agy.existing('ses_inline_2')).toBeUndefined();
     expect(logs).toContain('agy acp exited');
   });
+
+  it('reads session titles from session/list and forwards session_info_update notifications to watchTitles', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY]);
+
+    const seen: Array<{ sessionID: string; title: string }> = [];
+    const stop = agy.watchTitles((sessionID, title) => {
+      seen.push({ sessionID, title });
+    });
+
+    const session = await agy.session('ses_title', DIRECTORY, refuse);
+
+    expect(await session.title()).toBeUndefined();
+
+    await session.prompt([{ type: 'text', text: 'blank-title ignored' }], () => {});
+    expect(seen).toEqual([]);
+
+    await session.prompt([{ type: 'text', text: 'push-title hello' }], () => {});
+
+    expect(seen).toEqual([{ sessionID: 'ses_title', title: 'Agy: push-title hello' }]);
+    expect(await session.title()).toBe('Agy: push-title hello');
+
+    stop();
+
+    const second = await agy.session('ses_title_2', DIRECTORY, refuse);
+
+    await second.prompt([{ type: 'text', text: 'push-title again' }], () => {});
+
+    expect(seen).toHaveLength(1);
+    expect(await second.title()).toBe('Agy: push-title again');
+  });
 });

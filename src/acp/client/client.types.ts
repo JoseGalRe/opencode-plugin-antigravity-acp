@@ -4,6 +4,8 @@ import type {
   CloseSessionRequest,
   Implementation,
   InitializeResponse,
+  ListSessionsRequest,
+  ListSessionsResponse,
   LoadSessionRequest,
   LoadSessionResponse,
   NewSessionRequest,
@@ -174,6 +176,19 @@ export type AgyClient = {
    * ```
    */
   readonly resumeSession: (request: ResumeSessionRequest) => Promise<ResumeSessionResponse>;
+  /**
+   * Sends `session/list`: lists saved sessions on the server, optionally filtered by `cwd`.
+   *
+   * @param request Optional `cwd` filter and pagination cursor.
+   *
+   * @returns The matching sessions, with their `sessionId`, `cwd` and generated `title` when available.
+   *
+   * @example
+   * ```ts
+   * const { sessions } = await acp.listSessions({ cwd: '/repo' });
+   * ```
+   */
+  readonly listSessions: (request: ListSessionsRequest) => Promise<ListSessionsResponse>;
   /**
    * Sends `session/close`: ends a session on the server and frees what it holds. Closing an unknown session
    * resolves too.

@@ -111,6 +111,17 @@ export type AgySession = {
     onUpdate: (update: SessionUpdate) => void,
     signal?: AbortSignal,
   ) => Promise<PromptResponse>;
+  /**
+   * Reads the title `agy` generated for this session via `session/list`, without sending a prompt.
+   *
+   * @returns The trimmed title, or `undefined` when `agy` has not named the session yet.
+   *
+   * @example
+   * ```ts
+   * const title = await session.title();
+   * ```
+   */
+  readonly title: () => Promise<string | undefined>;
 };
 
 /**
@@ -143,6 +154,19 @@ export type AgyRuntime = {
    * ```
    */
   readonly watchCatalog: (listener: (catalog: AgyCatalog) => void) => () => void;
+  /**
+   * Follows session titles `agy` announces in `session_info_update` notifications, both during and after turns.
+   *
+   * @param listener Receives the OpenCode `sessionID` and the trimmed non-empty title.
+   *
+   * @returns A function that stops the listener; safe to call more than once.
+   *
+   * @example
+   * ```ts
+   * const stop = runtime.watchTitles((sessionID, title) => syncTitle(sessionID, title));
+   * ```
+   */
+  readonly watchTitles: (listener: (sessionID: string, title: string) => void) => () => void;
   /**
    * The ACP session of an OpenCode session, created on first use in `cwd` or resumed with `session/resume` when an
    * earlier ACP session ID is known (either from this runtime before an idle shutdown or exit, or from `resumeId`).

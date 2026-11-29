@@ -1,4 +1,4 @@
-import type { AgyRuntime, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { StageFile } from '../prompt/prompt.types.ts';
 
 /**
@@ -80,4 +80,16 @@ export type LanguageModelContext = {
    * ```
    */
   readonly onSessionId?: (sessionID: string, agySessionId: string) => void;
+  /**
+   * Called after a turn completes, so the caller can read post-turn session metadata such as `agy`'s generated title.
+   *
+   * @param sessionID The OpenCode session ID.
+   * @param session The ACP session that ran the turn.
+   *
+   * @example
+   * ```ts
+   * onTurnEnd: (sessionID, session) => readAgyTitle(sessionID, session),
+   * ```
+   */
+  readonly onTurnEnd?: (sessionID: string, session: AgySession) => void;
 };

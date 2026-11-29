@@ -28,6 +28,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   const sessions = new Map<string, Promise<AgySession>>();
   const knownSessions = new Map<string, string>();
   const catalogListeners = new Set<(catalog: AgyCatalog) => void>();
+  const titleListeners = new Set<(sessionID: string, title: string) => void>();
 
   const idleTimeout = options.idleTimeout ?? 0;
 
@@ -132,7 +133,20 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
     try {
       const client = await connectAgyClient(agy.stream, {
-        onSessionUpdate: ({ sessionId, update }) => listeners.get(sessionId)?.(update),
+        onSessionUpdate: ({ sessionId, update }) => {
+          if (update.sessionUpdate === 'session_info_update' && typeof update.title === 'string') {
+            const title = update.title.trim();
+            const owner = owners.get(sessionId);
+
+            if (title.length > 0 && owner) {
+              for (const listener of titleListeners) {
+                listener(owner.sessionID, title);
+              }
+            }
+          }
+
+          listeners.get(sessionId)?.(update);
+        },
         requestPermission: (request, signal) => {
           const owner = owners.get(request.sessionId);
 
@@ -160,7 +174,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     return connection;
   }
 
-  function bind(client: AgyClient, id: string, configOptions: readonly SessionConfigOption[] | null | undefined) {
+  function bind(client: AgyClient, id: string, cwd: string, configOptions: readonly SessionConfigOption[] | null | undefined) {
     const values = new Map<string, string>();
 
     for (const option of configOptions ?? []) {
@@ -191,6 +205,15 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
               listeners.delete(id);
             }
           }
+        }),
+      title: () =>
+        track(async () => {
+          const { sessions: listed } = await client.listSessions({ cwd });
+
+          const match = listed.find((entry) => entry.sessionId === id);
+          const trimmed = match?.title?.trim();
+
+          return trimmed && trimmed.length > 0 ? trimmed : undefined;
         }),
     };
 
@@ -235,7 +258,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       owners.set(id, { sessionID, requestPermission });
       announce(configOptions);
 
-      return bind(client, id, configOptions);
+      return bind(client, id, cwd, configOptions);
     });
   }
 
@@ -265,6 +288,13 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       return () => {
         catalogListeners.delete(listener);
+      };
+    },
+    watchTitles: (listener) => {
+      titleListeners.add(listener);
+
+      return () => {
+        titleListeners.delete(listener);
       };
     },
     session: (sessionID, cwd, requestPermission, resumeId) => {
@@ -311,6 +341,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       knownSessions.clear();
       catalog = undefined;
       catalogListeners.clear();
+      titleListeners.clear();
 
       if (current) {
         const { agy, client } = await current.catch(() => ({ agy: undefined, client: undefined }));

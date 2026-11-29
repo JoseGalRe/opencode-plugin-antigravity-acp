@@ -13,7 +13,7 @@ import { answerPermission, permissionCheckFor } from '../../opencode/permission/
 import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
 import { readOptions } from '../options/options.ts';
 
-import type { RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../../opencode/models/models.types.ts';
 import type { SessionMessages } from './setup.types.ts';
@@ -134,6 +134,9 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
   const attachments = createAttachments();
   const languageModels = new Map<string, LanguageModel>();
   const savedSessions = parseSessionMapping(await context.storage.get(SESSIONS_KEY).catch(() => undefined));
+  const provisionalTitles = new Map<string, string>();
+  const knownAgyTitles = new Map<string, string>();
+  const syncedTitles = new Set<string>();
 
   // Session mapping saves apply one at a time, so an older write never overwrites a newer one.
   let savingSessions = Promise.resolve();
@@ -172,6 +175,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
         onContextWindow: learnContextWindow,
         savedSessionId,
         onSessionId: learnSessionId,
+        onTurnEnd: readAgyTitle,
       });
       languageModels.set(modelId, model);
     }
@@ -261,7 +265,75 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     }
   }
 
+  async function syncTitle(sessionID: string, title: string): Promise<void> {
+    if (syncedTitles.has(sessionID)) {
+      return;
+    }
+
+    const provisional = provisionalTitles.get(sessionID);
+
+    if (provisional === undefined) {
+      knownAgyTitles.set(sessionID, title);
+
+      return;
+    }
+
+    syncedTitles.add(sessionID);
+
+    try {
+      const current = await context.session.get({ sessionID });
+      const currentTitle = current.title?.trim() ?? '';
+
+      if (currentTitle.length > 0 && currentTitle !== provisional && currentTitle !== FALLBACK_TITLE) {
+        provisionalTitles.delete(sessionID);
+
+        return;
+      }
+
+      await context.session.update({ sessionID, title });
+
+      provisionalTitles.delete(sessionID);
+    } catch (error: unknown) {
+      syncedTitles.delete(sessionID);
+      log('could not update the session title from agy', error);
+    }
+  }
+
+  function learnTitle(sessionID: string, title: string): void {
+    void syncTitle(sessionID, title);
+  }
+
+  function readAgyTitle(sessionID: string, session: AgySession): void {
+    if (syncedTitles.has(sessionID) || !provisionalTitles.has(sessionID)) {
+      return;
+    }
+
+    const fetchTitle = async () => {
+      try {
+        const title = await session.title();
+
+        if (title) {
+          await syncTitle(sessionID, title);
+        }
+      } catch (error: unknown) {
+        log('could not read the session title from agy', error);
+      }
+    };
+
+    void fetchTitle();
+  }
+
   async function titleCallback(event: SessionHooks['title']): Promise<void> {
+    const agyTitle = knownAgyTitles.get(event.sessionID);
+
+    if (agyTitle) {
+      knownAgyTitles.delete(event.sessionID);
+      syncedTitles.add(event.sessionID);
+      event.result = agyTitle;
+
+      return;
+    }
+
     // `event.messages` holds OpenCode's title prompt, not the conversation: read the session's own messages.
     const messages = await context.session.context({ sessionID: event.sessionID }).catch((error: unknown) => {
       log('could not read the session for its title', error);
@@ -269,7 +341,13 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
       return [];
     });
 
-    event.result = titleFrom(messages);
+    const title = titleFrom(messages);
+
+    if (!syncedTitles.has(event.sessionID)) {
+      provisionalTitles.set(event.sessionID, title);
+    }
+
+    event.result = title;
   }
 
   async function compactionCallback(event: SessionHooks['compaction']): Promise<void> {
@@ -323,6 +401,8 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
 
   // Every session `agy` opens sends the catalog again: a saved one is refreshed by the first real turn.
   const stopWatching = runtime.watchCatalog(learnCatalog);
+  const stopWatchingTitles = runtime.watchTitles(learnTitle);
+
   const stopEvents = new AbortController();
 
   void watchCompactions();
@@ -348,7 +428,10 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     await context.session.hook('retry', retryCallback, HOOK_OPTIONS);
   } catch (error: unknown) {
     stopWatching();
+    stopWatchingTitles();
+
     stopEvents.abort();
+
     await Promise.all([lease.release(), attachments.dispose()]);
 
     throw error;
@@ -367,7 +450,10 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
 
   return async () => {
     stopWatching();
+    stopWatchingTitles();
+
     stopEvents.abort();
+
     await Promise.all([lease.release(), attachments.dispose()]);
   };
 }

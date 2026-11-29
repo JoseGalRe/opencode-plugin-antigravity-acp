@@ -94,6 +94,9 @@ type Harness = {
   failEvents: (error: Error) => void;
   setPermissionResult: (allow: boolean) => void;
   setSessionParent: (parentID: string | undefined) => void;
+  setSessionTitle: (title: string | undefined) => void;
+  setFailSessionUpdate: (fail: boolean) => void;
+  updatedTitles: Array<{ sessionID: string; title: string | undefined }>;
   setSessionMessages: (messages: Array<{ type: string; text?: string }> | Error) => void;
 };
 
@@ -126,8 +129,12 @@ function createHarness(
 
   let allowPermission = true;
   let parentID: string | undefined;
+  let sessionTitle: string | undefined;
+  let failSessionUpdate = false;
   let sessionMessages: Array<{ type: string; text?: string }> | Error = [];
   let reloads = 0;
+
+  const updatedTitles: Array<{ sessionID: string; title: string | undefined }> = [];
 
   const eventQueue: CompactionEvent[] = [];
 
@@ -193,7 +200,17 @@ function createHarness(
 
         return Promise.resolve();
       },
-      get: () => Promise.resolve({ parentID }),
+      get: () => Promise.resolve({ parentID, title: sessionTitle }),
+      update: (input: { sessionID: string; title?: string }) => {
+        if (failSessionUpdate) {
+          return Promise.reject(new Error('update failed'));
+        }
+
+        sessionTitle = input.title;
+        updatedTitles.push({ sessionID: input.sessionID, title: input.title });
+
+        return Promise.resolve();
+      },
       context: () => (sessionMessages instanceof Error ? Promise.reject(sessionMessages) : Promise.resolve(sessionMessages)),
     },
     event: {
@@ -268,6 +285,13 @@ function createHarness(
     setSessionParent: (next) => {
       parentID = next;
     },
+    setSessionTitle: (next) => {
+      sessionTitle = next;
+    },
+    setFailSessionUpdate: (fail) => {
+      failSessionUpdate = fail;
+    },
+    updatedTitles,
     setSessionMessages: (messages) => {
       sessionMessages = messages;
     },
@@ -551,5 +575,161 @@ describe('setup', () => {
     // Let idleTimeout fire so `log` is also exercised without a `detail` argument.
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(warn).toHaveBeenCalledWith('[antigravity] agy acp idle; closing process', '');
+  });
+
+  it('syncs session titles from agy without overwriting manual renames', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const harness = createHarness();
+    const cleanup = await setup(harness.context);
+
+    cleanups.push(cleanup);
+
+    const langInput = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+    harness.aisdkHooks.language?.(langInput);
+
+    const model = langInput.language;
+
+    // 1. Provisional title set first, then agy generates a title read via session/list on turn end.
+    harness.setSessionMessages([{ type: 'user', text: 'first prompt' }]);
+
+    const provisional = { sessionID: 'ses_sync' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(provisional);
+    harness.setSessionTitle(provisional.result);
+
+    const turn1 = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'first prompt' }] }],
+      headers: { [SESSION_HEADER]: 'ses_sync' },
+    });
+
+    if (turn1) {
+      await collect(turn1.stream);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.updatedTitles).toEqual([{ sessionID: 'ses_sync', title: 'Agy: first prompt' }]);
+
+    // A later push-title or title hook on an already-synced session does nothing extra.
+    const turn1b = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'push-title second' }] }],
+      headers: { [SESSION_HEADER]: 'ses_sync' },
+    });
+
+    if (turn1b) {
+      await collect(turn1b.stream);
+    }
+
+    const repeatTitle = { sessionID: 'ses_sync' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(repeatTitle);
+    expect(harness.updatedTitles).toHaveLength(1);
+
+    // A turn where agy has not set a title yet leaves the provisional title alone.
+    harness.setSessionMessages([{ type: 'user', text: 'blank title turn' }]);
+
+    const blankProvisional = { sessionID: 'ses_blank' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(blankProvisional);
+    harness.setSessionTitle(blankProvisional.result);
+
+    const turnBlank = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'blank-title' }] }],
+      headers: { [SESSION_HEADER]: 'ses_blank' },
+    });
+
+    if (turnBlank) {
+      await collect(turnBlank.stream);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.updatedTitles).toHaveLength(1);
+
+    // 2. Push title arrives before title hook: title hook returns agy's title directly.
+    const turn2 = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'push-title early' }] }],
+      headers: { [SESSION_HEADER]: 'ses_push' },
+    });
+
+    if (turn2) {
+      await collect(turn2.stream);
+    }
+
+    const fromAgy = { sessionID: 'ses_push' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(fromAgy);
+    expect(fromAgy.result).toBe('Agy: push-title early');
+
+    // 3. Manual rename is never overwritten by agy's title.
+    harness.setSessionMessages([{ type: 'user', text: 'rename test' }]);
+
+    const renamed = { sessionID: 'ses_manual' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(renamed);
+    harness.setSessionTitle('My custom title');
+
+    const turn3 = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'push-title rename' }] }],
+      headers: { [SESSION_HEADER]: 'ses_manual' },
+    });
+
+    if (turn3) {
+      await collect(turn3.stream);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(harness.updatedTitles).toHaveLength(1);
+
+    // 4. Failed session.update logs without throwing.
+    harness.setFailSessionUpdate(true);
+    harness.setSessionMessages([{ type: 'user', text: 'fail update' }]);
+
+    const failProvisional = { sessionID: 'ses_fail_update' } as SessionHooks['title'];
+
+    await harness.sessionHooks.title?.(failProvisional);
+    harness.setSessionTitle(failProvisional.result);
+
+    const turn4 = await model?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'fail update' }] }],
+      headers: { [SESSION_HEADER]: 'ses_fail_update' },
+    });
+
+    if (turn4) {
+      await collect(turn4.stream);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not update the session title from agy'),
+      expect.any(Error),
+    );
+
+    // 5. Failed session/list read (quiet agy has no session/list handler) logs without throwing.
+    const quiet = createHarness({ options: { command: QUIET_AGY_BIN, args: [], idleTimeout: 0 } });
+    const cleanupQuiet = await setup(quiet.context);
+
+    cleanups.push(cleanupQuiet);
+
+    const quietLang = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+    quiet.aisdkHooks.language?.(quietLang);
+    quiet.setSessionMessages([{ type: 'user', text: 'no list' }]);
+
+    const quietTitle = { sessionID: 'ses_no_list' } as SessionHooks['title'];
+
+    await quiet.sessionHooks.title?.(quietTitle);
+    quiet.setSessionTitle(quietTitle.result);
+
+    const quietTurn = await quietLang.language?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'no list' }] }],
+      headers: { [SESSION_HEADER]: 'ses_no_list' },
+    });
+
+    if (quietTurn) {
+      await collect(quietTurn.stream);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the session title from agy'), expect.any(Error));
   });
 });

@@ -324,6 +324,7 @@ describe('createLanguageModel', () => {
     const failingRuntime: AgyRuntime = {
       catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
       watchCatalog: () => () => {},
+      watchTitles: () => () => {},
       existing: () => undefined,
       forget: () => Promise.resolve(),
       dispose: () => Promise.resolve(),
@@ -332,6 +333,7 @@ describe('createLanguageModel', () => {
           id: 'agy-err',
           configure: () => Promise.resolve(),
           prompt: () => Promise.reject(new Error('boom')),
+          title: () => Promise.resolve(undefined),
         }),
     };
 
@@ -343,6 +345,7 @@ describe('createLanguageModel', () => {
     const cancellingRuntime: AgyRuntime = {
       catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
       watchCatalog: () => () => {},
+      watchTitles: () => () => {},
       existing: () => undefined,
       forget: () => Promise.resolve(),
       dispose: () => Promise.resolve(),
@@ -361,6 +364,7 @@ describe('createLanguageModel', () => {
               });
             });
           },
+          title: () => Promise.resolve(undefined),
         }),
     };
 

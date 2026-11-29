@@ -12,6 +12,7 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
 const input = Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>;
 const output = Writable.toWeb(process.stdout) as WritableStream<Uint8Array>;
 const options = new Map<string, Map<string, string>>();
+const sessionInfo = new Map<string, { cwd: string; title?: string }>();
 
 let sessions = 0;
 
@@ -78,11 +79,24 @@ agent()
       ]),
     );
 
+    sessionInfo.set(sessionId, { cwd: params.cwd });
+
     return {
       sessionId,
       _meta: { cwd: params.cwd },
       configOptions: configOptions(),
     };
+  })
+  .onRequest('session/list', ({ params }) => {
+    const listed = [...sessionInfo.entries()]
+      .filter(([, info]) => !params.cwd || info.cwd === params.cwd)
+      .map(([sessionId, info]) => ({
+        sessionId,
+        cwd: info.cwd,
+        ...(info.title === undefined ? {} : { title: info.title }),
+      }));
+
+    return { sessions: listed };
   })
   .onRequest('session/resume', ({ params }) => {
     if (!params.sessionId.startsWith('fake-session-')) {
@@ -106,6 +120,7 @@ agent()
   })
   .onRequest('session/close', ({ params }) => {
     options.delete(params.sessionId);
+    sessionInfo.delete(params.sessionId);
   })
   .onRequest('session/set_config_option', ({ params }) => {
     if ('value' in params && typeof params.value === 'string') {
@@ -167,6 +182,20 @@ agent()
     await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `echo: ${text}` } });
     await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ` (${JSON.stringify(selected)})` } });
     await update({ sessionUpdate: 'usage_update', used: 1234, size: 1_048_576 });
+
+    const info = sessionInfo.get(sessionId);
+
+    if (text.includes('blank-title')) {
+      await update({ sessionUpdate: 'session_info_update', title: '   ' });
+    } else if (info && !info.title) {
+      info.title = `Agy: ${text.slice(0, 20)}`;
+
+      if (text.includes('push-title')) {
+        await update({ sessionUpdate: 'session_info_update', title: info.title });
+      }
+    } else if (info?.title && text.includes('push-title')) {
+      await update({ sessionUpdate: 'session_info_update', title: info.title });
+    }
 
     // Like agy 1.5.16: per-turn counts, input without the cache reads, output with the thoughts.
     const usage = {
