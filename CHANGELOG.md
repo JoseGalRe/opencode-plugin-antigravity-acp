@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.7.0
+
+### Minor Changes
+
+- Session titles now sync from the short titles `agy acp` generates automatically (via `session_info_update`
+  notifications and `session/list`), replacing the provisional truncated first message without sending any extra
+  prompts or overwriting manual renames.
+
 ## 0.6.2
 
 ### Patch Changes
