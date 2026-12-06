@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import { isBridgedToolName } from '../tools/tools.ts';
+
 import { createTurnTranslator } from './turn.ts';
 
 describe('createTurnTranslator', () => {
@@ -206,12 +208,14 @@ describe('createTurnTranslator', () => {
         content: { type: 'image', data: 'AA==', mimeType: 'image/png' },
       }),
     ).toEqual([]);
+
     expect(
       translator.update({
         sessionUpdate: 'agent_thought_chunk',
         content: { type: 'image', data: 'AA==', mimeType: 'image/png' },
       }),
     ).toEqual([]);
+
     expect(translator.update({ sessionUpdate: 'available_commands_update', availableCommands: [] })).toEqual([]);
 
     // Tool call with no name/kind/title and non-object rawInput, updated with title and all content types.
@@ -291,6 +295,7 @@ describe('createTurnTranslator', () => {
     const capped = createTurnTranslator();
 
     capped.update({ sessionUpdate: 'usage_update', used: 100, size: 1_000 });
+
     expect(
       capped.finish({ stopReason: 'end_turn', usage: { inputTokens: 200, outputTokens: 20 } } as never).at(-1),
     ).toMatchObject({ usage: { inputTokens: { total: 80, noCache: 80 }, outputTokens: { total: 20, text: 20 } } });
@@ -300,5 +305,83 @@ describe('createTurnTranslator', () => {
     expect(nullUsage.finish({ stopReason: 'end_turn', usage: null } as never).at(-1)).toMatchObject({
       usage: { inputTokens: { total: undefined, noCache: undefined } },
     });
+  });
+
+  it('does not stream agy’s calls to the bridge, which OpenCode shows as the tool it runs', () => {
+    const offered = new Set(['skill', 'question']);
+    const translator = createTurnTranslator((name) => isBridgedToolName(name, offered));
+
+    const hidden = [
+      ...translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mcp-1',
+        title: 'mcp_opencode_skill',
+        name: 'mcp_opencode_skill',
+        kind: 'other',
+        status: 'pending',
+        rawInput: { name: 'tdd', toolSummary: 'Load a skill' },
+      }),
+      ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-1', status: 'completed' }),
+      ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', name: 'mcp_opencode_question' }),
+      ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', status: 'failed' }),
+    ];
+
+    expect(hidden).toEqual([]);
+    expect(translator.unsettled()).toBe(false);
+
+    // Another server's tool whose name only starts like the bridge's is agy's to show.
+    expect(
+      translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'db-1',
+        title: 'Query',
+        name: 'mcp_opencode_db_query',
+        kind: 'other',
+      }),
+    ).toMatchObject([{ type: 'tool-call', toolCallId: 'db-1', toolName: 'mcp_opencode_db_query', providerExecuted: true }]);
+
+    expect(
+      createTurnTranslator().update({ sessionUpdate: 'tool_call', toolCallId: 'x', title: 'x', name: 'mcp_opencode_skill' }),
+    ).toHaveLength(1);
+  });
+
+  it('tells whether one of agy’s own tool calls still waits for its result', () => {
+    const translator = createTurnTranslator();
+
+    expect(translator.unsettled()).toBe(false);
+
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read', kind: 'read', status: 'in_progress' });
+
+    expect(translator.unsettled()).toBe(true);
+
+    translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'r1', status: 'completed' });
+
+    expect(translator.unsettled()).toBe(false);
+  });
+
+  it('streams a bridged call as a tool call OpenCode runs, and parks the model call with tool-calls', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Loading' } });
+
+    expect(translator.bridgeCall('opencode-1', 'skill', '{"name":"tdd"}')).toEqual([
+      { type: 'text-end', id: 'text-1' },
+      { type: 'tool-call', toolCallId: 'opencode-1', toolName: 'skill', input: '{"name":"tdd"}' },
+    ]);
+
+    expect(translator.park()).toEqual([
+      {
+        type: 'finish',
+        finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+        usage: {
+          inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+        },
+      },
+    ]);
+
+    translator.update({ sessionUpdate: 'usage_update', used: 500, size: 1_000 });
+
+    expect(translator.park().at(-1)).toMatchObject({ usage: { inputTokens: { total: 500, noCache: 500 } } });
   });
 });

@@ -14,6 +14,19 @@ export const MODEL_OPTION_ID = 'model';
 export const THOUGHT_LEVEL_OPTION_ID = 'thought_level';
 
 /**
+ * Which of the models `agy` offers the plugin lists and runs (the `models` option): `gemini`, the default, only
+ * Gemini models (Google's forum reply of 2026-11-02 reserves the others for its own surfaces); `all` every model `agy`
+ * offers this client, Claude included, under that model's own terms (§8 of the Antigravity terms). See the
+ * terms-of-service section of AGENTS.md.
+ */
+export type ModelScope = (typeof MODEL_SCOPES)[number];
+
+/**
+ * The values the `models` option takes, the default first.
+ */
+export const MODEL_SCOPES: readonly ['gemini', 'all'] = ['gemini', 'all'];
+
+/**
  * One model `agy` offers, as listed in the `model` config option of `session/new`.
  */
 export type AgyModel = {
@@ -38,8 +51,8 @@ export type AgyModel = {
  */
 export type AgyCatalog = {
   /**
-   * The models offered, already limited to Gemini (see the terms-of-service section of AGENTS.md). Empty when `agy`
-   * listed none.
+   * The models offered: as `agy` listed them in the runtime's catalog, limited to the `models` option's scope
+   * (`limitCatalog`) once the plugin registers them. Empty when `agy` listed none.
    */
   readonly models: readonly AgyModel[];
   /**

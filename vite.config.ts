@@ -3,6 +3,44 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite-plus';
 
 /**
+ * Network modules: the plugin never contacts Google or Antigravity itself (see AGENTS.md).
+ */
+const NETWORK_MODULES = [
+  'node:http',
+  'node:https',
+  'node:http2',
+  'node:dgram',
+  'node:tls',
+  'http',
+  'https',
+  'http2',
+  'dgram',
+  'tls',
+  'undici',
+];
+
+/**
+ * `node:net` is allowed only where the tools bridge talks over its local Unix socket.
+ */
+const SOCKET_MODULES = ['node:net', 'net'];
+
+/**
+ * The `eslint/no-restricted-imports` setting that rejects `modules`.
+ *
+ * @param modules The module specifiers to reject.
+ *
+ * @returns The rule's severity and options.
+ */
+function restrictedImports(modules: readonly string[]): ['error', { paths: Array<{ name: string; message: string }> }] {
+  return [
+    'error',
+    {
+      paths: modules.map((name) => ({ name, message: 'The plugin makes no network requests; agy does (see AGENTS.md).' })),
+    },
+  ];
+}
+
+/**
  * Every dependency is bundled into `dist/index.js`, so the file carries their licenses.
  */
 const BUNDLED_LICENSES = [
@@ -66,6 +104,10 @@ export default defineConfig({
        * ACP names its extension field `_meta`.
        */
       'eslint/no-underscore-dangle': ['warn', { allow: ['_meta'] }],
+      /**
+       * No network modules anywhere, and `node:net` only in the bridge's socket modules (override below).
+       */
+      'eslint/no-restricted-imports': restrictedImports([...NETWORK_MODULES, ...SOCKET_MODULES]),
     },
     ignorePatterns: [
       '**/.git',
@@ -78,6 +120,12 @@ export default defineConfig({
       '**/pnpm-lock.*',
     ],
     overrides: [
+      {
+        files: ['src/mcp/bridge/**', 'src/mcp/server/**'],
+        rules: {
+          'eslint/no-restricted-imports': restrictedImports(NETWORK_MODULES),
+        },
+      },
       {
         files: ['**/*.test.ts', 'tests/**', 'scripts/**'],
         rules: {

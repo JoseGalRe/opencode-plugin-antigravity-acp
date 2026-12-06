@@ -1,9 +1,15 @@
 import { connectAgyClient } from '../../acp/client/client.ts';
+import { createToolBridge } from '../../mcp/bridge/bridge.ts';
 import { readCatalog } from '../../opencode/models/models.ts';
+import { withCodemodeCatalog } from '../../opencode/tools/tools.ts';
+import { CATALOG_LIMIT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
+import { createTurnRunner } from '../../opencode/turn-runner/turn-runner.ts';
 import { spawnAgy } from '../process/process.ts';
 
 import type { AgyClient } from '../../acp/client/client.types.ts';
+import type { BridgeTool } from '../../mcp/bridge/bridge.types.ts';
 import type { AgyCatalog } from '../../opencode/models/models.types.ts';
+import type { RegistryTool, ToolRegistry } from '../../opencode/tools/tools.types.ts';
 import type {
   AgyConnection,
   AgyRuntime,
@@ -12,7 +18,24 @@ import type {
   RequestPermission,
   SessionOwner,
 } from './runtime.types.ts';
-import type { SessionConfigOption, SessionUpdate } from '@agentclientprotocol/sdk';
+import type {
+  InitializeResponse,
+  McpServer,
+  NewSessionRequest,
+  SessionConfigOption,
+  SessionUpdate,
+} from '@agentclientprotocol/sdk';
+
+/**
+ * How long listing a session's tools waits for OpenCode's tool registry before it builds the Code Mode catalog without
+ * its groups, in milliseconds.
+ */
+const REGISTRY_TIMEOUT = 2_000;
+
+/**
+ * No tools bridged.
+ */
+const NONE: ReadonlySet<string> = new Set();
 
 /**
  * Creates the runtime. Nothing starts until the first call that needs `agy`.
@@ -31,6 +54,27 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   const titleListeners = new Set<(sessionID: string, title: string) => void>();
 
   const idleTimeout = options.idleTimeout ?? 0;
+
+  // OpenCode sessions whose ACP session got the bridge in this `agy` process: only theirs are bridged calls.
+  const bridgedSessions = new Set<string>();
+
+  // Each OpenCode session's tool registry reader (its location's), for the Code Mode catalog.
+  const registries = new Map<string, ToolRegistry>();
+
+  // Turns outlive a model call when `agy` calls OpenCode's tools through the bridge; without `bridge`, none is offered.
+  const turns = createTurnRunner({ ...options.turns, offered });
+
+  const bridge =
+    options.bridge &&
+    createToolBridge({
+      launch: options.bridge,
+      onCall: (call) => turns.call(call.sessionID, call),
+      describe,
+      log: options.log,
+    });
+
+  // Whether the bridge listens; when it cannot start, `agy` runs without it.
+  let bridgeReady = false;
 
   let connection: Promise<AgyConnection> | undefined;
   let catalog: Promise<AgyCatalog> | undefined;
@@ -61,6 +105,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       void closeIdle(current);
     }, idleTimeout);
+
     idleTimer.unref();
   }
 
@@ -82,11 +127,61 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     listeners.clear();
     owners.clear();
     sessions.clear();
+    bridgedSessions.clear();
+  }
+
+  function appendText(): string | undefined {
+    const setting = options.toolsPrompt ?? false;
+
+    if (typeof setting === 'string') {
+      return setting;
+    }
+
+    return setting ? TOOLS_RULES : undefined;
+  }
+
+  // What `agy` reads in `tools/list`, each time it starts the bridge's server for a session: `execute`'s description
+  // carries the Code Mode catalog, so a session resumed later or in another process sees the tools registered since.
+  async function describe(sessionID: string, tools: readonly BridgeTool[]): Promise<readonly BridgeTool[]> {
+    if ((options.toolsPrompt ?? false) === false || !tools.some((tool) => tool.name === 'execute')) {
+      return tools;
+    }
+
+    return withCodemodeCatalog(tools, await readRegistry(registries.get(sessionID)), options.catalogLimit ?? CATALOG_LIMIT);
+  }
+
+  // The registry is read each time (plugins register late), within `REGISTRY_TIMEOUT`; without it the catalog leaves
+  // out the groups.
+  async function readRegistry(registry: ToolRegistry | undefined): Promise<readonly RegistryTool[] | undefined> {
+    if (!registry) {
+      return undefined;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), REGISTRY_TIMEOUT);
+    });
+
+    try {
+      return await Promise.race([registry(), timeout]);
+    } catch (error: unknown) {
+      options.log('could not read OpenCode tool registry; the Code Mode catalog leaves out its groups', error);
+
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function offered(sessionID: string): ReadonlySet<string> {
+    return bridge && bridgedSessions.has(sessionID) ? bridge.offered(sessionID) : NONE;
   }
 
   async function closeIdle(current: Promise<AgyConnection>): Promise<void> {
     generation += 1;
     reset();
+
     options.log('agy acp idle; closing process');
 
     const { agy, client } = await current;
@@ -108,6 +203,15 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   }
 
   async function start(): Promise<AgyConnection> {
+    try {
+      await bridge?.start();
+
+      bridgeReady = bridge !== undefined;
+    } catch (error: unknown) {
+      bridgeReady = false;
+      options.log('the tools bridge could not start; agy runs without OpenCode tools', error);
+    }
+
     const agy = spawnAgy({
       ...options.process,
       onStderr: (text) => options.log('agy stderr', text.trimEnd()),
@@ -224,38 +328,54 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     sessionID: string,
     cwd: string,
     requestPermission: RequestPermission,
-    resumeId?: string,
+    resumeId: string | undefined,
+    tools: readonly BridgeTool[],
   ): Promise<AgySession> {
     return track(async () => {
       const { client } = await connect();
+
       const savedId = knownSessions.get(sessionID) ?? resumeId;
+      const mcpServers: McpServer[] = bridge && bridgeReady && tools.length > 0 ? [bridge.server(sessionID)] : [];
+
+      // A new session with the bridge gets the tools' rules at the end of `agy`'s system prompt. Only on `session/new`:
+      // the session keeps the text, and `session/resume` with it would add a second copy (agy 1.5.20).
+      const append = mcpServers.length > 0 && appendsSystemPrompt(client.agent) ? appendText() : undefined;
+
+      const created: Omit<NewSessionRequest, 'cwd'> = {
+        mcpServers,
+        ...(append === undefined ? {} : { _meta: { antigravity: { systemPrompt: { append } } } }),
+      };
 
       let id: string;
       let configOptions: readonly SessionConfigOption[] | null | undefined;
 
       if (savedId) {
         try {
-          const resumed = await client.resumeSession({ sessionId: savedId, cwd, mcpServers: [] });
+          const resumed = await client.resumeSession({ sessionId: savedId, cwd, mcpServers });
 
           id = savedId;
           configOptions = resumed.configOptions;
         } catch (error: unknown) {
           options.log('could not resume agy session; starting a new one', error);
 
-          const created = await client.newSession({ cwd, mcpServers: [] });
+          const opened = await client.newSession({ cwd, ...created });
 
-          id = created.sessionId;
-          configOptions = created.configOptions;
+          id = opened.sessionId;
+          configOptions = opened.configOptions;
         }
       } else {
-        const created = await client.newSession({ cwd, mcpServers: [] });
+        const opened = await client.newSession({ cwd, ...created });
 
-        id = created.sessionId;
-        configOptions = created.configOptions;
+        id = opened.sessionId;
+        configOptions = opened.configOptions;
       }
 
       knownSessions.set(sessionID, id);
       owners.set(id, { sessionID, requestPermission });
+
+      if (mcpServers.length > 0) {
+        bridgedSessions.add(sessionID);
+      }
       announce(configOptions);
 
       return bind(client, id, cwd, configOptions);
@@ -265,6 +385,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   async function readAgyCatalog(): Promise<AgyCatalog> {
     return track(async () => {
       const { client } = await connect();
+
       const created = await client.newSession({ cwd: options.process.cwd, mcpServers: [] });
 
       await client.closeSession({ sessionId: created.sessionId });
@@ -297,12 +418,20 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         titleListeners.delete(listener);
       };
     },
-    session: (sessionID, cwd, requestPermission, resumeId) => {
+    session: (sessionID, cwd, requestPermission, resumeId, tools = [], registry) => {
+      bridge?.setTools(sessionID, tools);
+
+      if (registry) {
+        registries.set(sessionID, registry);
+      }
+
       let session = sessions.get(sessionID);
 
       if (!session) {
-        session = open(sessionID, cwd, requestPermission, resumeId);
+        session = open(sessionID, cwd, requestPermission, resumeId, tools);
+
         sessions.set(sessionID, session);
+
         session.catch(() => {
           if (sessions.get(sessionID) === session) {
             sessions.delete(sessionID);
@@ -312,9 +441,14 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       return session;
     },
-    existing: (sessionID) => sessions.get(sessionID),
+    existing: (sessionID) => {
+      return sessions.get(sessionID);
+    },
+    offered,
+    turns,
     forget: async (sessionID) => {
       knownSessions.delete(sessionID);
+      registries.delete(sessionID);
 
       const session = sessions.get(sessionID);
       const current = connection;
@@ -324,24 +458,29 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       }
 
       sessions.delete(sessionID);
+      bridgedSessions.delete(sessionID);
 
       await track(async () => {
         const [{ client }, { id }] = await Promise.all([current, session]);
 
         owners.delete(id);
         listeners.delete(id);
+
         await client.closeSession({ sessionId: id });
       });
     },
     dispose: async () => {
       const current = connection;
 
-      generation += 1;
       reset();
-      knownSessions.clear();
+      generation += 1;
       catalog = undefined;
+
+      knownSessions.clear();
       catalogListeners.clear();
       titleListeners.clear();
+
+      turns.dispose();
 
       if (current) {
         const { agy, client } = await current.catch(() => ({ agy: undefined, client: undefined }));
@@ -349,6 +488,20 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         client?.close();
         agy?.kill();
       }
+
+      await bridge?.dispose();
     },
   };
+}
+
+/**
+ * Whether `agy` takes `_meta.antigravity.systemPrompt.append` on `session/new`: it says so in `initialize`
+ * (`agentCapabilities._meta.antigravity.systemPrompt.append`, agy 1.5.20).
+ */
+function appendsSystemPrompt(agent: InitializeResponse): boolean {
+  return fieldOf(fieldOf(fieldOf(agent.agentCapabilities?._meta, 'antigravity'), 'systemPrompt'), 'append') === true;
+}
+
+function fieldOf(value: unknown, key: string): unknown {
+  return value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
 }

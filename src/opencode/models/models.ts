@@ -2,7 +2,7 @@ import { toModelId, toProviderId, toVariantId } from '../ids/ids.ts';
 
 import { MODEL_OPTION_ID, PROVIDER_ID, THOUGHT_LEVEL_OPTION_ID } from './models.types.ts';
 
-import type { AgyCatalog, AgyModel } from './models.types.ts';
+import type { AgyCatalog, AgyModel, ModelScope } from './models.types.ts';
 import type { SessionConfigOption, SessionConfigSelectOption } from '@agentclientprotocol/sdk';
 import type { Model } from '@opencode/plugin';
 
@@ -19,17 +19,15 @@ const CONTEXT_WINDOW = 1_048_576;
 const OUTPUT_LIMIT = 65_536;
 
 /**
- * Reads the models and thinking levels from the config options of a `session/new` response, keeping only Gemini
- * models.
+ * Reads the models and thinking levels from the config options of a `session/new` response, every model `agy` offers;
+ * `limitCatalog` applies the `models` option.
  *
  * @param configOptions The `configOptions` of `session/new`, `session/load` or `session/resume`.
  *
  * @returns The catalog; empty lists when an option is missing.
  */
 export function readCatalog(configOptions: readonly SessionConfigOption[] | null | undefined): AgyCatalog {
-  const models = selectValues(configOptions, MODEL_OPTION_ID)
-    .filter((option) => isGeminiModel(option.value))
-    .map((option) => ({ id: option.value, name: option.name }));
+  const models = selectValues(configOptions, MODEL_OPTION_ID).map((option) => ({ id: option.value, name: option.name }));
 
   const thoughtLevels = selectValues(configOptions, THOUGHT_LEVEL_OPTION_ID).map((option) => option.value);
 
@@ -37,13 +35,41 @@ export function readCatalog(configOptions: readonly SessionConfigOption[] | null
 }
 
 /**
- * Reads a catalog saved in plugin storage, checking its shape and keeping only Gemini models again.
+ * Limits a catalog to the models the `models` option allows.
+ *
+ * @param catalog The catalog, as `agy` listed it.
+ * @param scope The `models` option.
+ *
+ * @returns The catalog with only the allowed models; the same object when none is left out.
+ */
+export function limitCatalog(catalog: AgyCatalog, scope: ModelScope): AgyCatalog {
+  const models = catalog.models.filter((model) => allowsModel(scope, model.id));
+
+  return models.length === catalog.models.length ? catalog : { models, thoughtLevels: catalog.thoughtLevels };
+}
+
+/**
+ * Whether the `models` option allows a model.
+ *
+ * @param scope The `models` option.
+ * @param id A model value from `agy` (`gemini-4-neon`, `claude-opus-5-5`).
+ *
+ * @returns `true` for every model with `all`, for Gemini models only with `gemini`.
+ */
+export function allowsModel(scope: ModelScope, id: string): boolean {
+  return scope === 'all' || isGeminiModel(id);
+}
+
+/**
+ * Reads a catalog saved in plugin storage, checking its shape and keeping only the models the `models` option allows
+ * again (it may have been saved under another setting).
  *
  * @param value The stored JSON, or `undefined` when nothing was saved.
+ * @param scope The `models` option.
  *
  * @returns The catalog, or `undefined` when nothing usable was stored.
  */
-export function parseCatalog(value: unknown): AgyCatalog | undefined {
+export function parseCatalog(value: unknown, scope: ModelScope): AgyCatalog | undefined {
   if (value === null || typeof value !== 'object' || !('models' in value) || !('thoughtLevels' in value)) {
     return undefined;
   }
@@ -56,7 +82,7 @@ export function parseCatalog(value: unknown): AgyCatalog | undefined {
 
   const parsed = models
     .filter(isAgyModel)
-    .filter((model) => isGeminiModel(model.id))
+    .filter((model) => allowsModel(scope, model.id))
     .map(({ id, name, contextWindow }) => (isTokenCount(contextWindow) ? { id, name, contextWindow } : { id, name }));
 
   return parsed.length > 0

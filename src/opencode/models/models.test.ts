@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { keepContextWindows, parseCatalog, readCatalog, toModelInfo, withContextWindow } from './models.ts';
+import {
+  allowsModel,
+  keepContextWindows,
+  limitCatalog,
+  parseCatalog,
+  readCatalog,
+  toModelInfo,
+  withContextWindow,
+} from './models.ts';
 
 import type { SessionConfigOption } from '@agentclientprotocol/sdk';
 
@@ -30,11 +38,13 @@ const CONFIG_OPTIONS: SessionConfigOption[] = [
 ];
 
 describe('readCatalog', () => {
-  it('keeps only Gemini models, Orchestrator included', () => {
+  it('reads every model agy offers and its thinking levels', () => {
     expect(readCatalog(CONFIG_OPTIONS)).toEqual({
       models: [
         { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
         { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+        { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
       ],
       thoughtLevels: ['low', 'xhigh'],
     });
@@ -59,20 +69,48 @@ describe('readCatalog', () => {
   });
 });
 
+describe('the models option', () => {
+  it('allows only Gemini models, Orchestrator included, with gemini, and every model with all', () => {
+    expect(allowsModel('gemini', 'gemini-4-neon')).toBe(true);
+    expect(allowsModel('gemini', 'Gemini-Pro-Orchestrator')).toBe(true);
+    expect(allowsModel('gemini', 'claude-opus-5-5')).toBe(false);
+    expect(allowsModel('all', 'claude-opus-5-5')).toBe(true);
+  });
+
+  it('limits a catalog to the allowed models, returning it as is when none is left out', () => {
+    const catalog = readCatalog(CONFIG_OPTIONS);
+
+    expect(limitCatalog(catalog, 'gemini')).toEqual({
+      models: [
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { id: 'gemini-pro-orchestrator', name: 'Orchestrator (Carbon)' },
+      ],
+      thoughtLevels: ['low', 'xhigh'],
+    });
+
+    expect(limitCatalog(catalog, 'all')).toBe(catalog);
+  });
+});
+
 describe('parseCatalog', () => {
-  it('reads a saved catalog, dropping non-Gemini and malformed models', () => {
-    expect(
-      parseCatalog({
-        models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { id: 'claude-opus-5-5', name: 'Claude' }, { id: 7 }],
-        thoughtLevels: ['low', 3, 'high'],
-      }),
-    ).toEqual({ models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }], thoughtLevels: ['low', 'high'] });
+  it('reads a saved catalog, dropping malformed models and those the models option does not allow', () => {
+    const saved = {
+      models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, { id: 'claude-opus-5-5', name: 'Claude' }, { id: 7 }],
+      thoughtLevels: ['low', 3, 'high'],
+    };
+
+    expect(parseCatalog(saved, 'gemini')).toEqual({
+      models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+      thoughtLevels: ['low', 'high'],
+    });
+
+    expect(parseCatalog(saved, 'all')?.models.map((model) => model.id)).toEqual(['gemini-4-neon', 'claude-opus-5-5']);
   });
 
   it('ignores what is missing or has no usable model', () => {
-    expect(parseCatalog(undefined)).toBeUndefined();
-    expect(parseCatalog({ models: 'gemini', thoughtLevels: [] })).toBeUndefined();
-    expect(parseCatalog({ models: [], thoughtLevels: [] })).toBeUndefined();
+    expect(parseCatalog(undefined, 'gemini')).toBeUndefined();
+    expect(parseCatalog({ models: 'gemini', thoughtLevels: [] }, 'gemini')).toBeUndefined();
+    expect(parseCatalog({ models: [], thoughtLevels: [] }, 'gemini')).toBeUndefined();
   });
 });
 
@@ -99,6 +137,7 @@ describe('context windows', () => {
 
   it('uses the window agy reported instead of the default', () => {
     expect(toModelInfo({ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }, []).limit.context).toBe(1_048_576);
+
     expect(toModelInfo({ id: 'gemini-4-neon', name: 'Gemini 4 Neon', contextWindow: 2_097_152 }, []).limit.context).toBe(
       2_097_152,
     );
@@ -110,6 +149,7 @@ describe('context windows', () => {
       name: 'Gemini 3.8 Flash',
       contextWindow: 1_048_576,
     });
+
     expect(withContextWindow(catalog, 'gemini-9', 1_048_576)).toBeUndefined();
     expect(withContextWindow(catalog, 'gemini-3.8-flash', 0)).toBeUndefined();
     expect(withContextWindow(catalog, 'gemini-4-neon', 2_097_152)).toBeUndefined();
@@ -131,8 +171,12 @@ describe('context windows', () => {
       ],
       thoughtLevels: ['low', 'high'],
     });
-    expect(parseCatalog(JSON.parse(JSON.stringify(catalog)))).toEqual(catalog);
-    expect(parseCatalog({ models: [{ id: 'gemini-4-neon', name: 'N', contextWindow: -1 }], thoughtLevels: [] })).toEqual({
+
+    expect(parseCatalog(JSON.parse(JSON.stringify(catalog)), 'gemini')).toEqual(catalog);
+
+    expect(
+      parseCatalog({ models: [{ id: 'gemini-4-neon', name: 'N', contextWindow: -1 }], thoughtLevels: [] }, 'gemini'),
+    ).toEqual({
       models: [{ id: 'gemini-4-neon', name: 'N' }],
       thoughtLevels: [],
     });

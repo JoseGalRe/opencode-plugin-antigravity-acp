@@ -1,16 +1,19 @@
+import { allowsModel } from '../models/models.ts';
 import { MODEL_OPTION_ID, PROVIDER_ID, THOUGHT_LEVEL_OPTION_ID } from '../models/models.types.ts';
 import { backgroundCommand, toAcpPrompt } from '../prompt/prompt.ts';
-import { createTurnTranslator } from '../turn/turn.ts';
+import { bridgeableTools, toolResultsOf } from '../tools/tools.ts';
 
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 
-import type { CallOptions, LanguageModel, StreamPart, StreamResult } from '../ai-sdk/ai-sdk.types.ts';
+import type { CallOptions, LanguageModel, StreamResult } from '../ai-sdk/ai-sdk.types.ts';
+import type { RunTurn } from '../turn-runner/turn-runner.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
 
 /**
- * Creates the AI SDK language model OpenCode streams one `agy` model through. Each `doStream` call is one turn of the
- * ACP session that belongs to the OpenCode session in its headers.
+ * Creates the AI SDK language model OpenCode streams one `agy` model through. A `doStream` call with new user input
+ * starts a turn of the ACP session that belongs to the OpenCode session in its headers; one that brings back the
+ * results of OpenCode tools `agy` called through the bridge continues the parked turn.
  *
  * @param modelId The `agy` model value (`gemini-4-neon`), selected on the session before each turn.
  * @param context The runtime and the directory sessions work in.
@@ -19,6 +22,13 @@ import type { SessionUpdate } from '@agentclientprotocol/sdk';
  */
 export function createLanguageModel(modelId: string, context: LanguageModelContext): LanguageModel {
   async function doStream(options: CallOptions): Promise<StreamResult> {
+    // The catalog lists only the allowed models; this stops one named by hand (`antigravity/claude-…` in the config).
+    if (!allowsModel(context.models ?? 'gemini', modelId)) {
+      throw new Error(
+        `The antigravity plugin runs only Gemini models unless its \`models\` option is "all"; ${modelId} is not one`,
+      );
+    }
+
     const sessionID = header(options.headers, SESSION_HEADER);
 
     if (!sessionID) {
@@ -28,7 +38,14 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
     const prompt = await toAcpPrompt(options.prompt, context.stageFile);
 
     if (prompt.length === 0) {
-      throw new Error('Antigravity runs a turn only for new user input; this request has none');
+      // No new user input: the model call that brings back the results of the tools a parked turn asked for.
+      const results = context.tools ? toolResultsOf(options.prompt) : [];
+
+      if (results.length === 0) {
+        throw new Error('Antigravity runs a turn only for new user input; this request has none');
+      }
+
+      return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
     }
 
     const command = backgroundCommand(prompt);
@@ -40,10 +57,21 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
     }
 
     const savedId = context.savedSessionId?.(sessionID);
-    const session = await context.runtime.session(sessionID, context.directory, context.requestPermission, savedId);
+    const tools = context.tools ? bridgeableTools(options.tools, context.excludedTool) : [];
+
+    const session = await context.runtime.session(
+      sessionID,
+      context.directory,
+      context.requestPermission,
+      savedId,
+      tools,
+      context.toolRegistry,
+    );
 
     context.onSessionId?.(sessionID, session.id);
 
+    // The session's previous turn, if one is still open (parked), ends first: configuring is for the new one.
+    await context.runtime.turns.close(sessionID, options.abortSignal);
     await session.configure(MODEL_OPTION_ID, modelId);
 
     const variant = header(options.headers, VARIANT_HEADER);
@@ -52,62 +80,23 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       await session.configure(THOUGHT_LEVEL_OPTION_ID, variant);
     }
 
-    const turn = new AbortController();
+    const run: RunTurn = async (onUpdate, signal) => {
+      const onTurnUpdate = (update: SessionUpdate) => {
+        if (update.sessionUpdate === 'usage_update' && update.size > 0) {
+          context.onContextWindow(modelId, update.size);
+        }
 
-    const abortTurn = () => turn.abort();
+        onUpdate(update);
+      };
 
-    options.abortSignal?.addEventListener('abort', abortTurn, { once: true });
+      const response = await session.prompt(prompt, onTurnUpdate, signal);
 
-    let open = true;
+      context.onTurnEnd?.(sessionID, session);
 
-    const stream = new ReadableStream<StreamPart>({
-      start: (controller) => {
-        const emit = (parts: readonly StreamPart[]) => {
-          for (const part of parts) {
-            if (open) {
-              controller.enqueue(part);
-            }
-          }
-        };
+      return response;
+    };
 
-        const run = async () => {
-          const translator = createTurnTranslator();
-
-          emit([{ type: 'stream-start', warnings: [] }]);
-
-          try {
-            const onUpdate = (update: SessionUpdate) => {
-              if (update.sessionUpdate === 'usage_update' && update.size > 0) {
-                context.onContextWindow(modelId, update.size);
-              }
-
-              emit(translator.update(update));
-            };
-
-            const response = await session.prompt(prompt, onUpdate, turn.signal);
-
-            emit(translator.finish(response));
-
-            context.onTurnEnd?.(sessionID, session);
-          } catch (error: unknown) {
-            emit([{ type: 'error', error }]);
-          } finally {
-            options.abortSignal?.removeEventListener('abort', abortTurn);
-
-            if (open) {
-              open = false;
-              controller.close();
-            }
-          }
-        };
-
-        void run();
-      },
-      cancel: () => {
-        open = false;
-        turn.abort();
-      },
-    });
+    const stream = await context.runtime.turns.start(sessionID, run, options.abortSignal);
 
     return { stream };
   }

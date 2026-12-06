@@ -13,10 +13,16 @@ const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
 /**
  * Creates the translator for one turn.
  *
+ * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`); those are not
+ * streamed. By default none is.
+ *
  * @returns A translator with no open block and no tool calls.
  */
-export function createTurnTranslator(): TurnTranslator {
+export function createTurnTranslator(isBridged: (name: string | null | undefined) => boolean = () => false): TurnTranslator {
   const tools = new Map<string, ToolState>();
+
+  // `agy`'s calls to the bridge: OpenCode shows the tool call it runs itself, so they are not streamed.
+  const bridged = new Set<string>();
 
   let open: OpenBlock | undefined;
   let blocks = 0;
@@ -102,10 +108,22 @@ export function createTurnTranslator(): TurnTranslator {
         }
 
         case 'tool_call': {
+          if (isBridged(update.name)) {
+            bridged.add(update.toolCallId);
+
+            return [];
+          }
+
           return [...toolCall(update), ...settle(update)];
         }
 
         case 'tool_call_update': {
+          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
+            bridged.add(update.toolCallId);
+
+            return [];
+          }
+
           const known = tools.get(update.toolCallId);
 
           if (known && update.title) {
@@ -125,6 +143,17 @@ export function createTurnTranslator(): TurnTranslator {
           return [];
         }
       }
+    },
+    unsettled: () => {
+      return [...tools.values()].some((tool) => !tool.settled);
+    },
+    bridgeCall: (toolCallId, toolName, input) => {
+      return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
+    },
+    park: () => {
+      const usage = usageOf(undefined, contextTokens ?? 0);
+
+      return [...close(), { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage }];
     },
     finish: (response) => {
       const parts = close();

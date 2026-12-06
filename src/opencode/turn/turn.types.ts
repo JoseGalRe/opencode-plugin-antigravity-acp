@@ -22,6 +22,52 @@ export type TurnTranslator = {
    */
   readonly update: (update: SessionUpdate) => StreamPart[];
   /**
+   * Whether one of `agy`'s own tool calls (streamed as provider-executed) still waits for its result. A model call is
+   * not parked then: the result belongs in the same step as its call.
+   *
+   * @returns `true` while any streamed tool call is unsettled.
+   *
+   * @example
+   * ```ts
+   * if (!translator.unsettled()) {
+   *   emit(translator.park());
+   * }
+   * ```
+   */
+  readonly unsettled: () => boolean;
+  /**
+   * Streams a call `agy` made to the bridge as a tool call OpenCode runs (not provider-executed). Call it when the
+   * bridge receives the MCP `tools/call`.
+   *
+   * @param toolCallId The bridge's ID for the call, which OpenCode's `tool-result` carries back.
+   * @param toolName The OpenCode tool (`skill`).
+   * @param input The arguments as a JSON string.
+   *
+   * @returns The parts: the open block's end, then the `tool-call`.
+   *
+   * @example
+   * ```ts
+   * emit(translator.bridgeCall('opencode-1', 'skill', JSON.stringify({ name: 'tdd' })));
+   * ```
+   */
+  readonly bridgeCall: (toolCallId: string, toolName: string, input: string) => StreamPart[];
+  /**
+   * Ends the current model call while the turn waits for OpenCode to run bridged tools: closes the open block and
+   * adds a `finish` with `tool-calls`. The turn goes on in the next model call; `finish` still ends it.
+   *
+   * @returns The closing parts, the last one being `finish`. Its input is the context used so far (0 before any
+   * `usage_update`).
+   *
+   * @example
+   * ```ts
+   * for (const part of translator.park()) {
+   *   controller.enqueue(part);
+   * }
+   * controller.close();
+   * ```
+   */
+  readonly park: () => StreamPart[];
+  /**
    * Ends the turn: closes the open block, settles tool calls that never finished as errors, and adds the `finish`
    * part. Call it once, after `session/prompt` resolved.
    *

@@ -1,5 +1,8 @@
 import type { AgyClient } from '../../acp/client/client.types.ts';
+import type { BridgeLaunch, BridgeTool } from '../../mcp/bridge/bridge.types.ts';
 import type { AgyCatalog } from '../../opencode/models/models.types.ts';
+import type { ToolRegistry } from '../../opencode/tools/tools.types.ts';
+import type { TurnRunner, TurnRunnerOptions } from '../../opencode/turn-runner/turn-runner.types.ts';
 import type { AgyProcess, AgyProcessOptions } from '../process/process.types.ts';
 import type {
   ContentBlock,
@@ -66,6 +69,26 @@ export type AgyRuntimeOptions = {
    * omitted disables idle shutdown and keeps `agy` running until `dispose()`.
    */
   readonly idleTimeout?: number;
+  /**
+   * How `agy` starts the bridge's MCP server, which offers OpenCode's tools to `agy`. Omitted when the `tools` option
+   * is off: every session then gets `mcpServers: []` and no turn parks.
+   */
+  readonly bridge?: BridgeLaunch;
+  /**
+   * What `agy` is told about OpenCode's tools. What a new ACP session with the bridge appends to `agy`'s system
+   * prompt, when `agy` takes it: `true` the fixed rules (`TOOLS_RULES`), a string that text instead, `false` or omitted
+   * nothing; sent only on `session/new`, never on `session/resume` (it would add a second copy). Unless `false` or
+   * omitted, `execute`'s description in `tools/list` also gets the Code Mode catalog (`codemodeCatalog`).
+   */
+  readonly toolsPrompt?: boolean | string;
+  /**
+   * The most characters of the Code Mode catalog (the `catalogLimit` option). Omitted: `CATALOG_LIMIT`.
+   */
+  readonly catalogLimit?: number;
+  /**
+   * The turn runner's timings; tests shorten them. The defaults suit production.
+   */
+  readonly turns?: TurnRunnerOptions;
 };
 
 /**
@@ -132,7 +155,7 @@ export type AgyRuntime = {
    * Reads what `agy` offers this client by opening and closing a session; no prompt, so no quota is spent. The
    * answer is kept; a failed read is retried on the next call. Listeners of `watchCatalog` hear it too.
    *
-   * @returns The Gemini models and the thinking levels.
+   * @returns Every model `agy` offers this client and the thinking levels; the plugin limits the models to its `models` option.
    *
    * @example
    * ```ts
@@ -176,6 +199,13 @@ export type AgyRuntime = {
    * @param cwd The absolute directory the session works in.
    * @param requestPermission Decides the session's permission requests; the first call's handler is kept.
    * @param resumeId Optional ACP session ID persisted from an earlier run, used when this runtime has none in memory.
+   * @param tools The OpenCode tools the request offers `agy` through the bridge; empty or omitted for none. Every call
+   * records them as the session's bridged tools; only the call that opens the ACP session decides whether it gets the
+   * bridge (`mcpServers`), and only when the runtime has a `bridge` that started. A session opened without it never
+   * gets it in this `agy` process.
+   * @param registry Reads OpenCode's tool registry for the Code Mode catalog in `execute`'s description; every call
+   * records it for the session, and it is called each time the bridge's MCP server lists the session's tools, at most
+   * 2 s waited for. Omitted: the catalog leaves out the groups.
    *
    * @returns The ACP session.
    *
@@ -189,6 +219,8 @@ export type AgyRuntime = {
     cwd: string,
     requestPermission: RequestPermission,
     resumeId?: string,
+    tools?: readonly BridgeTool[],
+    registry?: ToolRegistry,
   ) => Promise<AgySession>;
   /**
    * The ACP session of an OpenCode session, only when one was already opened in the current `agy` process. Unlike
@@ -208,6 +240,26 @@ export type AgyRuntime = {
    * ```
    */
   readonly existing: (sessionID: string) => Promise<AgySession> | undefined;
+  /**
+   * The names of the tools bridged for an OpenCode session: its latest request's bridgeable tools, when its ACP
+   * session got the bridge; empty otherwise.
+   *
+   * @param sessionID The OpenCode session.
+   *
+   * @returns The tool names.
+   *
+   * @example
+   * ```ts
+   * if (isBridgedToolName(request.toolCall.name, runtime.offered(sessionID))) {
+   *   return answerPermission(request.options, true);
+   * }
+   * ```
+   */
+  readonly offered: (sessionID: string) => ReadonlySet<string>;
+  /**
+   * Runs the turns of this runtime's sessions across model calls, parking them while OpenCode runs bridged tools.
+   */
+  readonly turns: TurnRunner;
   /**
    * Closes the ACP session of an OpenCode session, if it has one. Safe to call for unknown sessions.
    *

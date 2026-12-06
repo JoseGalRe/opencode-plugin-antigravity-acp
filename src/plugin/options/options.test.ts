@@ -1,11 +1,65 @@
 import { describe, expect, it } from 'vite-plus/test';
 
+import { CATALOG_LIMIT } from '../../opencode/tools/tools.types.ts';
+
 import { readOptions } from './options.ts';
 import { DEFAULT_IDLE_TIMEOUT } from './options.types.ts';
 
 describe('readOptions', () => {
-  it('runs agy from PATH with no extra flags and the default idle timeout', () => {
-    expect(readOptions({})).toEqual({ command: 'agy', args: [], idleTimeout: DEFAULT_IDLE_TIMEOUT });
+  it('runs agy from PATH with no extra flags, the default idle timeout and the tools bridge', () => {
+    expect(readOptions({})).toEqual({
+      command: 'agy',
+      args: [],
+      idleTimeout: DEFAULT_IDLE_TIMEOUT,
+      tools: true,
+      toolsPrompt: true,
+      catalogLimit: CATALOG_LIMIT,
+      excludeTools: [],
+      models: 'gemini',
+    });
+  });
+
+  it('takes the Code Mode catalog limit as a positive whole number of characters, 4096 by default', () => {
+    expect(CATALOG_LIMIT).toBe(4_096);
+    expect(readOptions({ catalogLimit: 8_000 })).toMatchObject({ catalogLimit: 8_000 });
+
+    expect(() => readOptions({ catalogLimit: 0 })).toThrow('`catalogLimit`');
+    expect(() => readOptions({ catalogLimit: 1.5 })).toThrow('`catalogLimit`');
+    expect(() => readOptions({ catalogLimit: '4096' })).toThrow('`catalogLimit`');
+  });
+
+  it('runs only Gemini models unless models is all', () => {
+    expect(readOptions({ models: 'all' })).toMatchObject({ models: 'all' });
+    expect(readOptions({ models: 'gemini' })).toMatchObject({ models: 'gemini' });
+
+    expect(() => readOptions({ models: 'claude' })).toThrow('`models`');
+    expect(() => readOptions({ models: true })).toThrow('`models`');
+  });
+
+  it('takes the tools to exclude as trimmed patterns', () => {
+    expect(readOptions({ excludeTools: [' review_* ', 'mdn_mozilla'] })).toMatchObject({
+      excludeTools: ['review_*', 'mdn_mozilla'],
+    });
+
+    expect(() => readOptions({ excludeTools: 'review_*' })).toThrow('`excludeTools`');
+    expect(() => readOptions({ excludeTools: ['ok', '  '] })).toThrow('`excludeTools`');
+    expect(() => readOptions({ excludeTools: [1] })).toThrow('`excludeTools`');
+  });
+
+  it('takes the tools prompt: the generated text, none, or a text of its own', () => {
+    expect(readOptions({ toolsPrompt: false })).toMatchObject({ toolsPrompt: false });
+
+    expect(readOptions({ toolsPrompt: '  Use mcp_opencode_question to ask me.  ' })).toMatchObject({
+      toolsPrompt: 'Use mcp_opencode_question to ask me.',
+    });
+
+    expect(readOptions({ toolsPrompt: '   ' })).toMatchObject({ toolsPrompt: false });
+    expect(() => readOptions({ toolsPrompt: 1 })).toThrow('`toolsPrompt`');
+  });
+
+  it('turns the tools bridge off', () => {
+    expect(readOptions({ tools: false })).toMatchObject({ tools: false });
+    expect(() => readOptions({ tools: 'no' })).toThrow('`tools`');
   });
 
   it('takes a command and extra flags', () => {
@@ -13,6 +67,11 @@ describe('readOptions', () => {
       command: '/opt/agy/bin/agy',
       args: ['--sandbox'],
       idleTimeout: DEFAULT_IDLE_TIMEOUT,
+      tools: true,
+      toolsPrompt: true,
+      catalogLimit: CATALOG_LIMIT,
+      excludeTools: [],
+      models: 'gemini',
     });
   });
 

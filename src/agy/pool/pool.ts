@@ -27,7 +27,8 @@ function sharedPool(): Map<string, PoolEntry> {
 
 /**
  * Takes a lease on the runtime that starts `agy` the way `options` says, creating it on first use. Plugin instances
- * with the same `command`, `args`, working directory and `extraEnv` share one runtime and so one `agy` process.
+ * with the same `command`, `args`, working directory, `extraEnv`, idle timeout, bridge, tools prompt and catalog limit share one runtime
+ * and so one `agy` process.
  *
  * @param options How to start `agy acp`; the first caller's `log` is kept for the shared runtime.
  *
@@ -35,6 +36,7 @@ function sharedPool(): Map<string, PoolEntry> {
  */
 export function acquireAgyRuntime(options: AgyRuntimeOptions): AgyRuntimeLease {
   const { command, args, cwd, extraEnv = {} } = options.process;
+
   const idleTimeout = options.idleTimeout ?? 0;
 
   const key = JSON.stringify([
@@ -43,6 +45,9 @@ export function acquireAgyRuntime(options: AgyRuntimeOptions): AgyRuntimeLease {
     cwd,
     Object.entries(extraEnv).toSorted(([a], [b]) => a.localeCompare(b)),
     idleTimeout,
+    options.bridge ?? null,
+    options.toolsPrompt ?? false,
+    options.catalogLimit ?? null,
   ]);
 
   let entry = POOL.get(key);
@@ -58,20 +63,22 @@ export function acquireAgyRuntime(options: AgyRuntimeOptions): AgyRuntimeLease {
 
   let released = false;
 
+  const release = async () => {
+    if (released) {
+      return;
+    }
+
+    released = true;
+    held.leases -= 1;
+
+    if (held.leases === 0) {
+      POOL.delete(key);
+      await held.runtime.dispose();
+    }
+  };
+
   return {
     runtime: held.runtime,
-    release: async () => {
-      if (released) {
-        return;
-      }
-
-      released = true;
-      held.leases -= 1;
-
-      if (held.leases === 0) {
-        POOL.delete(key);
-        await held.runtime.dispose();
-      }
-    },
+    release,
   };
 }

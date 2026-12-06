@@ -7,13 +7,21 @@ import { compactAgySession, createCompactionReasons } from '../../opencode/compa
 import { toProviderId } from '../../opencode/ids/ids.ts';
 import { createLanguageModel } from '../../opencode/language-model/language-model.ts';
 import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/language-model.types.ts';
-import { keepContextWindows, parseCatalog, toModelInfo, withContextWindow } from '../../opencode/models/models.ts';
+import {
+  keepContextWindows,
+  limitCatalog,
+  parseCatalog,
+  toModelInfo,
+  withContextWindow,
+} from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
 import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
+import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { readOptions } from '../options/options.ts';
 
 import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../../opencode/models/models.types.ts';
 import type { SessionMessages } from './setup.types.ts';
@@ -81,6 +89,12 @@ const FIRST_DISCOVERY_TIMEOUT = 20_000;
 const COMPACTION_EVENTS = ['session.compaction.started', 'session.compaction.ended', 'session.compaction.failed'] as const;
 
 /**
+ * The events that say OpenCode stopped running a session: a turn parked on a bridged tool is then cancelled, since no
+ * model call will bring the tool's result back.
+ */
+const EXECUTION_EVENTS = ['session.execution.interrupted', 'session.execution.failed', 'session.execution.succeeded'] as const;
+
+/**
  * Scopes every hook to the `antigravity` provider: other providers' requests never reach them.
  */
 const HOOK_OPTIONS = {
@@ -88,14 +102,28 @@ const HOOK_OPTIONS = {
 } as const;
 
 /**
+ * Creates the plugin's `setup` for a bridge entry: the script `agy` runs with `node` from `PATH` as the tools bridge's
+ * MCP server. Plugins themselves run inside the OpenCode binary (on Bun), so the bridge names `node` explicitly rather
+ * than `process.execPath`. `src/index.ts` passes the bundle's own path; tests pass `tests/fixtures/mcp-bridge.ts`.
+ *
+ * @param bridgeEntry The absolute path of the script that runs the bridge's MCP server.
+ *
+ * @returns The `setup` of the OpenCode server plugin.
+ */
+export function createSetup(bridgeEntry: string): (context: Plugin.Context) => Promise<() => Promise<void>> {
+  const bridge: BridgeLaunch = {
+    command: 'node',
+    args: [bridgeEntry],
+  };
+
+  return (context) => setup(context, bridge);
+}
+
+/**
  * Sets the plugin up in one OpenCode location: the `antigravity` provider, the language models behind it, and the
  * session hooks that keep `agy` to interactive turns (see the terms-of-service section of AGENTS.md).
- *
- * @param context The plugin context OpenCode passes.
- *
- * @returns The cleanup that releases this location's share of `agy`; the last location to release it ends the process.
  */
-export async function setup(context: Plugin.Context): Promise<() => Promise<void>> {
+async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() => Promise<void>> {
   const options = readOptions(context.options);
 
   // Every location of this OpenCode server shares one `agy`: its sessions name their own directories.
@@ -108,11 +136,17 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     },
     log,
     idleTimeout: options.idleTimeout,
+    ...(options.tools ? { bridge, toolsPrompt: options.toolsPrompt, catalogLimit: options.catalogLimit } : {}),
   });
 
   const { runtime } = lease;
 
   const requestPermission: RequestPermission = async (request, sessionID) => {
+    // A call to the bridge only hands the tool to OpenCode, which applies its own rules when it runs it.
+    if (isBridgedToolName(request.toolCall.name, runtime.offered(sessionID))) {
+      return answerPermission(request.options, true);
+    }
+
     const check = permissionCheckFor(request);
 
     try {
@@ -130,6 +164,11 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
       return answerPermission(request.options, false);
     }
   };
+
+  const excludedTool = toolMatcher(options.excludeTools);
+
+  // Read when a new session gets the bridge, not now: plugins register their tools late.
+  const toolRegistry = async () => (await context.tool.list()).map(toRegistryTool).filter((tool) => !excludedTool(tool));
 
   const attachments = createAttachments();
   const languageModels = new Map<string, LanguageModel>();
@@ -170,6 +209,10 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
       model = createLanguageModel(modelId, {
         runtime,
         directory: context.location.directory,
+        tools: options.tools,
+        models: options.models,
+        toolRegistry,
+        excludedTool,
         requestPermission,
         stageFile: attachments.write,
         onContextWindow: learnContextWindow,
@@ -183,7 +226,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     return model;
   };
 
-  const saved = parseCatalog(await context.storage.get(CATALOG_KEY).catch(() => undefined));
+  const saved = parseCatalog(await context.storage.get(CATALOG_KEY).catch(() => undefined), options.models);
 
   let catalog = saved;
   let models: readonly Model.Info[] = saved ? toModels(saved) : [];
@@ -226,7 +269,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
   }
 
   function learnCatalog(next: AgyCatalog): void {
-    void apply(keepContextWindows(next, catalog));
+    void apply(keepContextWindows(limitCatalog(next, options.models), catalog));
   }
 
   function learnContextWindow(modelId: string, contextWindow: number): void {
@@ -372,6 +415,9 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
 
     learnSessionId(event.sessionID, resolved.id);
 
+    // A turn parked on an OpenCode tool ends first: `/compact` runs as a turn of its own.
+    await runtime.turns.close(event.sessionID);
+
     const compaction = await compactAgySession(resolved);
 
     event.result = {
@@ -381,20 +427,22 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
   }
 
   // OpenCode publishes why a compaction starts right before it runs the hook; the event reaches plugins just after.
-  const watchCompactions = async () => {
+  const watchEvents = async () => {
     try {
-      const events = context.event.subscribe({ types: [...COMPACTION_EVENTS], signal: stopEvents.signal });
+      const events = context.event.subscribe({ types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS], signal: stopEvents.signal });
 
       for await (const event of events) {
         if (event.type === 'session.compaction.started') {
           compactionReasons.started(event.data.sessionID, event.data.reason);
-        } else {
+        } else if (event.type === 'session.compaction.ended' || event.type === 'session.compaction.failed') {
           compactionReasons.finished(event.data.sessionID);
+        } else {
+          runtime.turns.interrupt(event.data.sessionID);
         }
       }
     } catch (error: unknown) {
       if (!stopEvents.signal.aborted) {
-        log('stopped following compactions; every compaction stays local', error);
+        log('stopped following session events; every compaction stays local', error);
       }
     }
   };
@@ -405,7 +453,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
 
   const stopEvents = new AbortController();
 
-  void watchCompactions();
+  void watchEvents();
 
   try {
     await context.provider.transform((editor) => {
@@ -442,7 +490,7 @@ export async function setup(context: Plugin.Context): Promise<() => Promise<void
     // so wait, within reason; the read carries on in the background and registers them when it ends.
     const discovery = runtime
       .catalog()
-      .then((read) => apply(keepContextWindows(read, catalog)))
+      .then((read) => apply(keepContextWindows(limitCatalog(read, options.models), catalog)))
       .catch((error: unknown) => log('could not read the models agy offers', error));
 
     await Promise.race([discovery, delay(FIRST_DISCOVERY_TIMEOUT)]);

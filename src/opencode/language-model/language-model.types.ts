@@ -1,5 +1,7 @@
 import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { ModelScope } from '../models/models.types.ts';
 import type { StageFile } from '../prompt/prompt.types.ts';
+import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
 
 /**
  * The request header that carries the OpenCode session ID to `doStream`; the `model.request` hook sets it.
@@ -24,6 +26,26 @@ export type LanguageModelContext = {
    * The absolute directory new ACP sessions work in: the plugin's OpenCode location.
    */
   readonly directory: string;
+  /**
+   * Whether `agy` gets OpenCode's tools through the bridge (the `tools` option). When `false`, sessions open with no
+   * MCP server and a request without new user input is refused, as before the bridge.
+   */
+  readonly tools: boolean;
+  /**
+   * Which models it runs (the `models` option): a model outside the scope is refused before anything reaches `agy`,
+   * also one named by hand in OpenCode's config. Omitted: `gemini`.
+   */
+  readonly models?: ModelScope;
+  /**
+   * Reads OpenCode's tool registry (`context.tool.list()`), for the Code Mode catalog in the bridged `execute`'s
+   * description. Omitted: the catalog leaves out the groups of tools `execute` reaches.
+   */
+  readonly toolRegistry?: ToolRegistry;
+  /**
+   * The `excludeTools` matcher: the request's tools it matches are not bridged. Omitted: only `agy`'s own tools are
+   * left out.
+   */
+  readonly excludedTool?: ToolMatcher;
   /**
    * Decides the permission requests of the sessions this location opens, so a runtime shared by several locations
    * asks the right one.

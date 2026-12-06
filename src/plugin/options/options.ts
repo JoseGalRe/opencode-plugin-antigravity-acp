@@ -1,5 +1,9 @@
+import { MODEL_SCOPES } from '../../opencode/models/models.types.ts';
+import { CATALOG_LIMIT } from '../../opencode/tools/tools.types.ts';
+
 import { DEFAULT_IDLE_TIMEOUT } from './options.types.ts';
 
+import type { ModelScope } from '../../opencode/models/models.types.ts';
 import type { AntigravityOptions } from './options.types.ts';
 
 /**
@@ -27,7 +31,21 @@ const DURATION_PATTERN = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/;
  * @returns The options with their defaults.
  */
 export function readOptions(options: Readonly<Record<string, unknown>>): AntigravityOptions {
-  const { command = 'agy', args = [], autoCompact, idleTimeout } = options;
+  const {
+    command = 'agy',
+    args = [],
+    autoCompact,
+    idleTimeout,
+    tools = true,
+    toolsPrompt = true,
+    catalogLimit = CATALOG_LIMIT,
+    excludeTools = [],
+    models = 'gemini',
+  } = options;
+
+  if (!isModelScope(models)) {
+    throw new Error('The antigravity plugin option `models` must be "gemini" (the default) or "all"');
+  }
 
   if (typeof command !== 'string' || command.length === 0) {
     throw new Error('The antigravity plugin option `command` must be a non-empty string');
@@ -43,13 +61,41 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     throw new Error(`The antigravity plugin does not pass ${refused} to agy: it only talks to the default backend`);
   }
 
-  const timeout = idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : readIdleTimeout(idleTimeout);
-
-  if (autoCompact === undefined) {
-    return { command, args, idleTimeout: timeout };
+  if (typeof tools !== 'boolean') {
+    throw new Error('The antigravity plugin option `tools` must be true or false');
   }
 
-  return { command, args, autoCompact: readAutoCompact(autoCompact), idleTimeout: timeout };
+  if (
+    !Array.isArray(excludeTools) ||
+    !excludeTools.every((pattern) => typeof pattern === 'string' && pattern.trim().length > 0)
+  ) {
+    throw new Error('The antigravity plugin option `excludeTools` must be an array of non-empty strings');
+  }
+
+  if (typeof catalogLimit !== 'number' || !Number.isInteger(catalogLimit) || catalogLimit <= 0) {
+    throw new Error('The antigravity plugin option `catalogLimit` must be a positive whole number of characters');
+  }
+
+  const timeout = idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : readIdleTimeout(idleTimeout);
+  const prompt = readToolsPrompt(toolsPrompt);
+  const excluded = excludeTools.map((pattern) => pattern.trim());
+
+  const read = {
+    command,
+    args,
+    idleTimeout: timeout,
+    tools,
+    toolsPrompt: prompt,
+    catalogLimit,
+    excludeTools: excluded,
+    models,
+  };
+
+  return autoCompact === undefined ? read : { ...read, autoCompact: readAutoCompact(autoCompact) };
+}
+
+function isModelScope(value: unknown): value is ModelScope {
+  return MODEL_SCOPES.some((scope) => scope === value);
 }
 
 function readAutoCompact(value: unknown): string {
@@ -64,6 +110,20 @@ function readAutoCompact(value: unknown): string {
   throw new Error(
     'The antigravity plugin option `autoCompact` must be a token count (700000), a K or M shorthand (800K, 0.5M) or a percentage (80%)',
   );
+}
+
+function readToolsPrompt(value: unknown): boolean | string {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+
+  if (typeof value === 'string') {
+    const text = value.trim();
+
+    return text.length > 0 ? text : false;
+  }
+
+  throw new Error('The antigravity plugin option `toolsPrompt` must be true, false or a string');
 }
 
 function durationUnitMs(unit: string): number {

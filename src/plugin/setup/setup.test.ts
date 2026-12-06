@@ -3,19 +3,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
 import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/language-model.types.ts';
+import { TOOLS_PROMPT } from '../../opencode/tools/tools.types.ts';
 
-import { setup } from './setup.ts';
+import { createSetup } from './setup.ts';
 
-import type { StreamPart } from '../../opencode/ai-sdk/ai-sdk.types.ts';
+import type { CallOptions, LanguageModel, StreamPart } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
 const SDK_URL = import.meta.resolve('@agentclientprotocol/sdk');
+const MCP_BRIDGE = fileURLToPath(new URL('../../../tests/fixtures/mcp-bridge.ts', import.meta.url));
+
+const setup = createSetup(MCP_BRIDGE);
 
 const DIRECTORY = realpathSync(tmpdir());
 const BIN_DIR = mkdtempSync(join(DIRECTORY, 'opencode-setup-test-'));
@@ -71,6 +75,7 @@ afterAll(() => {
 });
 
 type CompactionEvent =
+  | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
   | { type: 'session.compaction.started'; data: { sessionID: string; reason: 'manual' | 'auto' } }
   | { type: 'session.compaction.ended'; data: { sessionID: string } }
   | { type: 'session.compaction.failed'; data: { sessionID: string } };
@@ -102,6 +107,16 @@ type Harness = {
 
 const cleanups: Array<() => Promise<void>> = [];
 
+/**
+ * Silences `console.warn`, which the plugin logs through: what tests expect (a refused permission, agy's stderr) and
+ * what lands after a test (agy's exit, once its process is killed). Tests that check a log spy on it again.
+ */
+function silenceWarnings(): void {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+}
+
+beforeAll(silenceWarnings);
+
 afterEach(async () => {
   while (cleanups.length > 0) {
     const cleanup = cleanups.pop();
@@ -110,6 +125,7 @@ afterEach(async () => {
   }
 
   vi.restoreAllMocks();
+  silenceWarnings();
 });
 
 function createHarness(
@@ -120,6 +136,7 @@ function createHarness(
     failStorageSet?: boolean;
     failTransform?: boolean;
     failReload?: boolean;
+    registered?: unknown[];
   } = {},
 ): Harness {
   const storage = new Map<string, unknown>(Object.entries(overrides.initialStorage ?? {}));
@@ -182,6 +199,9 @@ function createHarness(
 
         return Promise.resolve();
       },
+    },
+    tool: {
+      list: () => Promise.resolve(overrides.registered ?? []),
     },
     aisdk: {
       hook: (name: 'sdk' | 'language', callback: unknown) => {
@@ -308,6 +328,27 @@ async function collect(stream: ReadableStream<StreamPart>): Promise<StreamPart[]
   return parts;
 }
 
+const SKILL_TOOL = {
+  type: 'function',
+  name: 'skill',
+  description: 'Load a skill',
+  inputSchema: {
+    type: 'object',
+  },
+} as const;
+
+function textOf(parts: readonly StreamPart[]): string {
+  return parts.map((part) => (part.type === 'text-delta' ? part.delta : '')).join('');
+}
+
+function languageModelOf(harness: Harness): LanguageModel | undefined {
+  const input = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
+
+  harness.aisdkHooks.language?.(input);
+
+  return input.language;
+}
+
 describe('setup', () => {
   it('discovers models on first start, wires all hooks, runs turns with permissions and compacts', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -319,6 +360,7 @@ describe('setup', () => {
 
     expect(harness.addedProviders).toHaveLength(1);
     expect(harness.reloads).toBe(1);
+
     expect(harness.storage.get('catalog')).toMatchObject({
       models: [
         { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
@@ -468,6 +510,214 @@ describe('setup', () => {
     harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_1' } });
   });
 
+  it("allows agy's calls to the session's bridged tools at once, and asks OpenCode for any other tool", async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+    harness.setPermissionResult(false);
+
+    const model = languageModelOf(harness);
+
+    const ask = async (text: string) => {
+      const turn = await model?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
+        headers: { [SESSION_HEADER]: 'ses_bridge' },
+        tools: [SKILL_TOOL],
+      });
+
+      return textOf(turn ? await collect(turn.stream) : []);
+    };
+
+    expect(await ask('bridged-permission')).toContain('permission: yes.');
+    // `mcp_opencode_db_query` comes from another server (say `opencode_db`): OpenCode's rules decide.
+    expect(await ask('bridged-permission db_query')).toContain('permission: no.');
+
+    // No turn is parked: the interruption changes nothing, and the session runs its next turn.
+    harness.emitEvent({ type: 'session.execution.interrupted', data: { sessionID: 'ses_bridge', reason: 'user' } });
+
+    expect(await ask('again')).toContain('echo: again');
+  });
+
+  it('asks OpenCode for a bridge-named tool when the session has no bridge', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+    harness.setPermissionResult(false);
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'bridged-permission' }] }],
+      headers: { [SESSION_HEADER]: 'ses_plain' },
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('permission: no.');
+  });
+
+  it('cancels a turn parked on an OpenCode tool before it runs a compaction the user asked for', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+    const first: CallOptions = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+      headers: { [SESSION_HEADER]: 'ses_compact' },
+      tools: [SKILL_TOOL],
+    };
+
+    const parked = await model?.doStream(first);
+    const toolCall = (parked ? await collect(parked.stream) : []).find((part) => part.type === 'tool-call');
+    const toolCallId = toolCall?.type === 'tool-call' ? toolCall.toolCallId : '';
+
+    expect(toolCallId).toMatch(/^opencode-/);
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_compact', reason: 'manual' } });
+
+    const compaction = { sessionID: 'ses_compact' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(compaction);
+
+    expect(compaction.result?.summary).toContain('Conversation compacted.');
+
+    // The parked turn is gone: its late result continues nothing.
+    const late = await model?.doStream({
+      ...first,
+      prompt: [
+        ...first.prompt,
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'skill', input: {} }] },
+        {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId, toolName: 'skill', output: { type: 'text', value: 'x' } }],
+        },
+      ],
+    });
+
+    expect((late ? await collect(late.stream) : []).map((part) => part.type)).toEqual(['stream-start', 'finish']);
+  });
+
+  it('passes the toolsPrompt option to the sessions it opens with the bridge', async () => {
+    const harness = createHarness({ options: { toolsPrompt: '  Ask me with question.  ' } });
+
+    cleanups.push(await setup(harness.context));
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'show-append' }] }],
+      headers: { [SESSION_HEADER]: 'ses_prompt' },
+      tools: [SKILL_TOOL],
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toBe('append: Ask me with question.');
+  });
+
+  it('registers and runs only Gemini models by default, and every model agy offers with models set to all', async () => {
+    const gemini = createHarness();
+
+    cleanups.push(await setup(gemini.context));
+
+    const claudeInput = { model: { id: 'claude-opus-5-5' } } as AISDKHooks['language'];
+
+    gemini.aisdkHooks.language?.(claudeInput);
+
+    await expect(
+      claudeInput.language?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+        headers: { [SESSION_HEADER]: 'ses_claude' },
+      }),
+    ).rejects.toThrow('`models` option is "all"');
+
+    const all = createHarness({ options: { models: 'all' } });
+
+    cleanups.push(await setup(all.context));
+
+    expect(all.storage.get('catalog')).toMatchObject({
+      models: [
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
+        { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
+      ],
+    });
+  });
+
+  it('reads OpenCode’s tool registry for the Code Mode catalog in execute’s description, bounded by catalogLimit', async () => {
+    for (const [catalogLimit, expected] of [
+      [undefined, `${TOOLS_PROMPT.codemode}\n- example_ns_lookup — Look a thing up.`],
+      [10, `${TOOLS_PROMPT.codemode}\n- …and 1 more groups`],
+    ] as const) {
+      const harness = createHarness({
+        ...(catalogLimit === undefined ? {} : { options: { catalogLimit } }),
+        registered: [
+          {
+            id: 'example_ns_lookup',
+            name: 'lookup',
+            description: 'Look a thing up. More.',
+            options: {
+              namespace: 'example_ns',
+              codemode: true,
+            },
+          },
+        ],
+      });
+
+      cleanups.push(await setup(harness.context));
+
+      const turn = await languageModelOf(harness)?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'show-tools' }] }],
+        headers: { [SESSION_HEADER]: `ses_registry_${catalogLimit ?? 'default'}` },
+        tools: [SKILL_TOOL, { type: 'function', name: 'execute', description: 'Run code.', inputSchema: { type: 'object' } }],
+      });
+
+      expect(textOf(turn ? await collect(turn.stream) : [])).toContain(`mcp_opencode_execute: Run code.\n\n${expected}`);
+    }
+  });
+
+  it('leaves the tools excludeTools matches out of the bridge and of the Code Mode catalog', async () => {
+    const harness = createHarness({
+      options: { excludeTools: ['review_*', 'example_ns'] },
+      registered: [
+        {
+          id: 'example_ns_lookup',
+          name: 'lookup',
+          description: 'Look a thing up. More.',
+          options: {
+            namespace: 'example_ns',
+            codemode: true,
+          },
+        },
+      ],
+    });
+
+    cleanups.push(await setup(harness.context));
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'show-tools' }] }],
+      headers: { [SESSION_HEADER]: 'ses_excluded' },
+      tools: [
+        SKILL_TOOL,
+        { type: 'function', name: 'review_submit', description: 'Submit a review.', inputSchema: { type: 'object' } },
+        { type: 'function', name: 'execute', description: 'Run code.', inputSchema: { type: 'object' } },
+      ],
+    });
+    const text = textOf(turn ? await collect(turn.stream) : []);
+
+    expect(text).toBe('tools: mcp_opencode_skill: Load a skill || mcp_opencode_execute: Run code.');
+    expect(text).not.toContain('review_submit');
+    expect(text).not.toContain('example_ns');
+  });
+
+  it('runs turns with the tools bridge off', async () => {
+    const harness = createHarness({ options: { tools: false } });
+
+    cleanups.push(await setup(harness.context));
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'plain' }] }],
+      headers: { [SESSION_HEADER]: 'ses_plain' },
+      tools: [{ type: 'function', name: 'skill', inputSchema: { type: 'object' } }],
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('echo: plain');
+  });
+
   it('uses a saved catalog without starting agy, resumes saved sessions for manual compaction, and logs errors', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -517,7 +767,7 @@ describe('setup', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('stopped following compactions'), expect.any(Error));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('stopped following session events'), expect.any(Error));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not save the agy session mapping'), expect.any(Error));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not register the models agy offers'), expect.any(Error));
   });
