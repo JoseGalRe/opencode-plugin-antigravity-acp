@@ -1,5 +1,31 @@
 # opencode-plugin-antigravity-acp
 
+## 0.8.0
+
+### Minor Changes
+
+- OpenCode's tools now reach Antigravity inside `agy`'s own loop: the plugin passes them to `agy acp` as an MCP server
+  named `opencode` (skills, questions, subagents, Code Mode's `execute`, tools of other plugins and MCP servers).
+  OpenCode runs each call under your permission rules and shows it in its UI, and the result goes back to the same
+  `agy` turn. Tools `agy` has its own of (`read`, `edit`, `shell`, `webfetch`…) are not passed. `agy` starts the
+  server with `node`, so Node.js must be on your `PATH`; `"tools": false` turns it off.
+- `agy` is told about these tools with a short fixed note at the end of its system prompt and, when Code Mode's
+  `execute` is passed, with the Code Mode catalog in `execute`'s description, rebuilt each time a conversation starts
+  or resumes. Nothing of OpenCode's system prompt, your instructions or the conversation is sent. New options:
+  `toolsPrompt` replaces the note with your own text or turns both off, and `catalogLimit` caps the catalog
+  (4,096 characters by default).
+- New `excludeTools` option: tools never passed to `agy`, by whole name or Code Mode namespace, `*` matching any run of
+  characters (`["review_*", "mdn_mozilla"]`).
+- New `models` option: `"gemini"` (the default) lists only Gemini models, as before; `"all"` also lists Claude and any
+  other model `agy` offers, at your own risk and under that model's terms (see the README's Terms of service). A model
+  outside the chosen scope is refused, also one named by hand in OpenCode's config.
+- Supports OpenCode 2.4.5, tested with `agy` 1.5.25.
+
+### Patch Changes
+
+- The bridge's MCP server stops quietly when `agy` closes its end, instead of crashing with `EPIPE`.
+- The README gains an options table and explains which copy runs when the plugin is installed twice.
+
 ## 0.7.0
 
 ### Minor Changes
