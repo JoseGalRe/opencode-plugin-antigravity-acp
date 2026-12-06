@@ -4,10 +4,21 @@ An OpenCode plugin that uses a Google Antigravity subscription through the offic
 Client Protocol (ACP) server that Antigravity CLI ships. The plugin is an ACP **client**, like Zed: it starts
 `agy acp` as a subprocess and speaks JSON-RPC over its stdio.
 
+Two documents hold what only some tasks need:
+
+- **`docs/tools-bridge.md`**: read it before changing `src/mcp/`, `src/opencode/turn-runner/`, `src/opencode/tools/`,
+  or how `src/agy/runtime/` opens sessions: how OpenCode's tools reach `agy`, park and resume, what `agy` is told
+  about the tools, and the edge cases as built.
+- **`docs/verified-facts.md`**: read it before relying on how `agy` or OpenCode behaves (a protocol detail, a hook, a
+  limit), and add to it what you verify by running them, with the version and date.
+
 ## Boundaries that do not move
 
 - The plugin never contacts Google or Antigravity itself. Every request to them is made by `agy`. The lint rule
-  `no-restricted-imports` in `vite.config.ts` rejects network modules in `src/`; do not loosen it.
+  `eslint/no-restricted-imports` in `vite.config.ts` rejects network modules (`http`, `https`, `http2`, `dgram`,
+  `tls`, `undici`) everywhere, and `net` outside `src/mcp/bridge/` and `src/mcp/server/`, whose only socket is the
+  tools bridge's local Unix socket; do not loosen it.
+- `mcpServers` holds at most the tools bridge (`opencode`); every other ACP call passes `[]`.
 - Never read, copy or reuse `agy`'s credentials, and never call its backend (Cloud Code) directly. Sign-in goes
   through ACP `authenticate` or `agy acp --login`.
 - `clientInfo` names this plugin (`CLIENT_INFO` in `src/acp/client/client.types.ts`). Never impersonate another
@@ -15,59 +26,84 @@ Client Protocol (ACP) server that Antigravity CLI ships. The plugin is an ACP **
 - Never change `--cloud_code_endpoint`. Default arguments are `DEFAULT_AGY_ARGS` in `src/agy/process/process.ts`.
 - Advertise an ACP client capability only once it is implemented (`fs` follows its handlers; `terminal` is `false`).
 
-## Terms of service: the path this plugin stays on (decided 2026-11-24)
+## Terms of service: the path this plugin stays on
 
-Antigravity's terms (§6) call using third-party software to access the service a breach, and the FAQ names OpenCode
-as an example. The only allowance found is a reply on Google's forum (thread 197131, 2026-11-02): the official,
-unmodified ACP binary inside an ACP client such as Zed or T3 Code, signed in with `oauth-personal`, for single-user
-interactive development and the Gemini models in the plan, "is compliant and will not cause a suspension". The same
-thread's question about OpenCode specifically is unanswered. Antigravity's own ACP guide also says that "any ACP
-client can launch Antigravity CLI" with `agy acp`, and this plugin is exactly that: an ACP client of the unmodified
-`agy acp`. It still keeps to the forum's description:
+The plugin is an ACP client of the unmodified `agy acp` and stays on the allowed side of Antigravity's terms as long
+as `agy` keeps the agent loop:
 
-- **`agy`'s own tools only.** OpenCode shows tool calls and answers permission requests; `agy` executes. Do not pass
-  OpenCode's tools to `agy` (no `mcpServers` built from OpenCode, no `--ide-mcp-port`) without a new decision.
-- **Gemini models only** when signed in with `oauth-personal`. `agy` 1.5.16 offers this client Claude and GPT-OSS
-  too, but Google's reply reserves them for first-party surfaces: filter them out.
-- **Interactive turns only.** `agy` answers the user's own turns. Never route OpenCode's background calls to it: titles,
-  summaries, automatic compaction, subagents, scheduled or automated runs. A compaction the user asks for
-  (`session.compaction.started` with reason `manual`) runs `agy`'s own `/compact`: it is the user's request, like
-  typing `/compact` in `agy`; any other compaction is answered locally (decided 2026-11-24). A user message that
-  starts with one of `agy`'s background commands (`BACKGROUND_COMMANDS`: `/schedule`, `/goal`, `/teamwork`, `/boost`,
-  `/swarm`, `/chief-of-staff`, `/claude-handoff`) is refused before it reaches `agy`, since they run outside the turn;
-  skills and other commands run within the turn and pass. OpenCode never retries an `antigravity` turn: a retry is a turn the user did not send
-  (decided 2026-11-25).
+- **OpenCode's tools reach `agy` only as the `opencode` MCP server, inside `agy`'s own loop.** `agy` keeps the
+  conversation and decides every call; OpenCode runs the tool under its own permissions and hands the result back.
+  Never send OpenCode's conversation or system prompt to `agy`, and never let OpenCode's loop drive `agy` turn by
+  turn. What the plugin tells `agy` about the tools never asks it to hand its work to OpenCode. Tools `agy` has its
+  own of are not bridged (`AGY_OWN_TOOLS`).
+- **The plugin is for OpenCode only**: it names no other plugin's tools (OpenChamber's or anyone's) in code or tests;
+  what such a plugin needs belongs to that plugin. Leaving tools out stays generic: the `excludeTools` option
+  (`toolMatcher` in `src/opencode/tools/`), or the other plugin's own session `context` hook scoped to
+  `{ providerID: 'antigravity' }`.
+- **Gemini models only by default** when signed in with `oauth-personal`. The `models` option (`ModelScope` in
+  `src/opencode/models/`) keeps `gemini` as the default; `all` lists and runs every model `agy` offers, at the user's
+  own risk and under that model's terms, and the README says so. The runtime's catalog holds every model; `setup`
+  limits it (`limitCatalog`, also for the saved catalog) and `doStream` refuses a model outside the scope, also one
+  named by hand in OpenCode's config.
+- **Interactive turns only.** `agy` answers the user's own turns. Never route OpenCode's background calls to it:
+  titles, summaries, automatic compaction, subagents, scheduled or automated runs; there `agy` would be a plain
+  inference backend. A compaction the user asks for (`session.compaction.started` with reason `manual`) runs `agy`'s
+  own `/compact`, like typing `/compact` in `agy`; any other compaction is answered locally. A user message that
+  starts with one of `agy`'s background commands (`BACKGROUND_COMMANDS`: `/schedule`, `/goal`, `/teamwork`,
+  `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) is refused before it reaches `agy`, since they run outside
+  the turn; skills and other commands run within the turn and pass. OpenCode never retries an `antigravity` turn: a
+  retry is a turn the user did not send.
 - **API key is different.** With `gemini-api-key` the FAQ's recommended path for third-party agents applies; these
   limits are about the subscription sign-in.
 
-Revisit this section when Google answers or the terms change.
+The basis, as of 2026-12-05. The terms (<https://antigravity.google/terms/>, updated 2026-11-30) permit in §6
+running the unmodified harness through its supported interfaces: an ACP interface, calling it as a tool or subagent,
+headless use, and configuring it through "custom agents, MCP servers, skills, rules, hooks, plugins, or supported
+prompt extensions", which covers the bridge and the appended text. They forbid using its OAuth tokens in third-party
+software, modifying or bypassing the runtime or repurposing it as a raw model proxy (an inference backend for an
+external agent loop), and sharing entitlements; a violation suspends Antigravity access only. §8 binds a user who
+picks a third-party model to that model's terms (Anthropic's commercial terms). The Gemini-only default rests on
+Google's forum reply (thread 197131, 2026-11-02), which called an ACP client with the plan's Gemini models compliant
+and reserved other models for Google's own surfaces; the new terms neither repeat nor withdraw it, and the thread's
+question about OpenCode stays unanswered. Google's Antigravity team (2026-12-01) sums up the rules for external tools:
+do not modify the harness, use ACP or `agy -p`, do not use internal APIs, do not pool accounts. Revisit this section
+when Google answers (<https://discuss.ai.google.dev/c/antigravity/64>) or the terms change.
 
 ## Layout
 
-`src/` has one folder per domain (`acp`, `agy`, `opencode`, `plugin`) and, inside it, one folder per module that holds
-the module, its `*.types.ts` and its `*.test.ts`: `src/opencode/turn/turn.ts`, `turn.types.ts`, `turn.test.ts`. A new
-module gets its own folder the same way; nothing but `src/index.ts` sits directly in `src/` or in a domain folder.
+`src/` has one folder per domain (`acp`, `agy`, `mcp`, `opencode`, `plugin`) and, inside it, one folder per module
+that holds the module, its `*.types.ts` and its `*.test.ts`: `src/opencode/turn/turn.ts`, `turn.types.ts`,
+`turn.test.ts`. A new module gets its own folder the same way; nothing but `src/index.ts` sits directly in `src/` or
+in a domain folder.
 
-- `src/index.ts`: the package and build entry. Its default export is the OpenCode server plugin (`{ id, setup }`);
-  it exports nothing else.
+- `src/index.ts`: the package and build entry. Its default export is the OpenCode server plugin (`{ id, setup }`,
+  `setup` made by `createSetup` with the bundle's own path); it exports nothing else. Its one guard runs the bridge's
+  MCP server instead when the file is the main module and its arguments hold `--antigravity-acp-bridge` (never true
+  when OpenCode imports it).
 - `src/plugin/setup/`: registers the `antigravity` provider, supplies its language models through the `aisdk` hooks,
-  and adds the session hooks that keep `agy` to interactive turns. `src/plugin/options/` reads the plugin options
-  (`command`, `args`, `autoCompact`, `idleTimeout`).
-- `src/opencode/`: the OpenCode side. `language-model/` is the AI SDK `LanguageModelV3` whose `doStream` runs one ACP
-  turn; `prompt/` turns OpenCode's prompt into ACP blocks; `turn/` turns ACP updates into stream parts; `models/`
-  reads `agy`'s catalog; `sessions/` persists the OpenCode-to-ACP session ID mapping for `session/resume`; `attachments/` writes attached files `agy` must read from disk into a private temporary directory;
-  `compaction/` runs `agy`'s `/compact` and pairs OpenCode's compaction hook with the event that
-  says why it runs; `permission/` maps permission requests to OpenCode's rules; `ids/` types OpenCode's branded
-  IDs; `ai-sdk/` derives the AI SDK types from OpenCode's.
+  and adds the session hooks that keep `agy` to interactive turns. `src/plugin/options/` reads the plugin options;
+  `AntigravityOptions` in `options.types.ts` documents each one.
+- `src/opencode/`: the OpenCode side. `language-model/` is the AI SDK `LanguageModelV3` whose `doStream` starts or
+  resumes an ACP turn; `turn-runner/` keeps a turn across model calls (park and resume); `tools/` picks the tools to
+  bridge, builds what `agy` is told about them and maps their results to MCP; `prompt/` turns OpenCode's prompt into
+  ACP blocks; `turn/` turns ACP updates into stream parts; `models/` reads `agy`'s catalog; `sessions/` persists the
+  OpenCode-to-ACP session ID mapping for `session/resume`; `attachments/` writes attached files `agy` must read from
+  disk into a private temporary directory; `compaction/` runs `agy`'s `/compact` and pairs OpenCode's compaction hook
+  with the event that says why it runs; `permission/` maps permission requests to OpenCode's rules; `ids/` types
+  OpenCode's branded IDs; `ai-sdk/` derives the AI SDK types from OpenCode's.
 - `src/agy/runtime/`: one `agy acp` process, started on first use: the catalog, one ACP session per OpenCode
-  session, update routing, and each session's permission handler (the location that opened it).
-- `src/agy/pool/`: shares one runtime among the plugin instances of an OpenCode server (one per location) through
-  explicit leases; the last release ends `agy`.
-- `src/agy/process/`: starts `agy acp` and wraps its stdio as an ACP stream.
+  session, update routing, each session's permission handler (the location that opened it), and the runtime's tools
+  bridge and turn runner. `src/agy/pool/` shares one runtime among the plugin instances of an OpenCode server (one per
+  location) through explicit leases; the last release ends `agy`. `src/agy/process/` starts `agy acp` and wraps its
+  stdio as an ACP stream.
+- `src/mcp/`: the tools bridge. `bridge/` is the plugin's end, a Unix socket server per runtime, and holds the wire
+  contract; `server/` is the hand-written MCP stdio server `agy` starts, which forwards to that socket.
 - `src/acp/client/`: the ACP client on the official SDK (`@agentclientprotocol/sdk`): `initialize`, sessions, config
   options, turns with cancellation, permission requests and file access.
-- `tests/fixtures/fake-agy.ts`: an ACP server on stdio shaped like `agy` 1.5.16 (config options, thoughts, a tool
-  call, usage, a permission request on demand) that stands in for `agy` in tests.
+- `tests/fixtures/fake-agy.ts`: an ACP server on stdio shaped like `agy` (config options, thoughts, a tool call,
+  usage, a permission request on demand, the stdio `mcpServers` it gets) that stands in for `agy` in tests; its header
+  lists the trigger prompts. `tests/fixtures/mcp-bridge.ts`: the bridge's MCP server without the bundle, for tests
+  that let `agy` start it.
 - `scripts/smoke-agy.ts`: talks to the real `agy` without prompting (no quota): `node scripts/smoke-agy.ts --session`.
 
 ## Toolchain
@@ -78,72 +114,56 @@ Vite+ (`vp`) owns formatting, linting, the type check (tsrs, no `typescript` pac
 - `pnpm install` runs `prepare` (`vp config --no-agent`), which points `core.hooksPath` at `.vite-hooks/_` so the
   hooks in `.vite-hooks/` run: `pre-commit` formats what is staged and runs `vp check --no-fmt`, `pre-push` runs
   `vp test`.
-- `pnpm ready`: `vp check && vp test`. `pnpm build`: `vp pack` bundles `src/index.ts` into one minified ESM file,
-  `dist/index.js`, for Node 26, with no declarations (`dts: false`: nothing imports a plugin's types). Keep it a
-  single entry.
+- `pnpm ready`: `vp check && vp test`, with 100% coverage required. `pnpm build`: `vp pack` bundles `src/index.ts`
+  into one minified ESM file, `dist/index.js`, for Node 26, with no declarations (`dts: false`: nothing imports a
+  plugin's types). Keep it a single entry.
 - `@opencode/plugin` is used for types only (`import type`): OpenCode provides its own modules to plugins, and
-  importing a value from it would bundle Effect and OpenCode's schemas. Like Chester, the plugin is a plain object.
+  importing a value from it would bundle Effect and OpenCode's schemas. The plugin is a plain object.
 - `zod` is bundled because the ACP SDK validates with it. It cannot be swapped for `zod/mini`: the SDK imports
   `zod/v4` and its generated schemas use the chained API (`.optional()`, `.default()`, `.transform()`).
 - **Every dependency is bundled.** `dist/index.js` imports nothing but Node built-ins (`deps.onlyImport: []` fails the
   build otherwise), so it runs without `node_modules`, as a single plugin file. All packages are therefore
   `devDependencies`. The file's banner carries the licenses of what it bundles (`BUNDLED_LICENSES` in
   `vite.config.ts`): add a package there when it ends up in the bundle.
-- Scripts: `test`, `lint:check` / `lint:fix`, `format:check` / `format:fix`, `cspell:check`, `smoke`, `release`.
-  Name new ones `<tool>:<action>`.
-- CI runs per tag, never per commit (decided 2026-11-25): pushes to `main` run nothing. A `v*` tag runs
-  `.github/workflows/publish.yml` on both hosts: on GitHub its `publish` and `release` jobs (each runs `pnpm ready`
-  first), on the Gitea mirror its `ready` job only (`pnpm ready` and `pnpm build`, self-hosted runner labelled `linux`,
-  host mode on AGAMOTTO), so each tag leaves one run per host and no skipped run. `.github/workflows/ci.yml` runs the
-  same gate for pull requests and manual runs. Gitea reads `.github/workflows` because the repository has no
-  `.gitea/workflows`. Do not add one: Gitea would then ignore `.github/workflows`. Publishing runs on GitHub only (npm
-  trusts GitHub's OIDC, not Gitea's).
+- Name new scripts `<tool>:<action>`.
+- CI runs per tag, never per commit: pushes to `main` run nothing. A `v*` tag runs `.github/workflows/publish.yml` on
+  both hosts: on GitHub its `publish` and `release` jobs (each runs `pnpm ready` first), on the Gitea mirror its
+  `ready` job only (`pnpm ready` and `pnpm build`, self-hosted runner labelled `linux`, host mode on AGAMOTTO), so
+  each tag leaves one run per host and no skipped run. `.github/workflows/ci.yml` runs the same gate for pull requests
+  and manual runs. Gitea reads `.github/workflows` because the repository has no `.gitea/workflows`; adding one would
+  make Gitea ignore `.github/workflows`. Publishing runs on GitHub only (npm trusts GitHub's OIDC, not Gitea's).
+  Actions are pinned to commit SHAs with the version in a comment; update both together.
 
 ## Releases
 
-Every new version ships as a Gitea release, with its notes and the plugin file ready to install:
+Every version ships as a Gitea release and on npm, in this order:
 
 1. Bump `version` in `package.json` and write its `## <version>` section in `CHANGELOG.md` (`### Minor Changes` or
-   `### Patch Changes`, one bullet per change, written for the user).
-2. Commit.
-3. Run `GITEA_TOKEN=… pnpm release` (`scripts/release.ts`). It refuses uncommitted tracked changes, a missing
-   CHANGELOG section, or a tag `v<version>` that points elsewhere. It pushes the branch and the tag (created on HEAD
-   when missing), builds again (`pnpm run build`), and creates or updates the release on Gitea
-   (`http://127.0.0.1:7531`; `GITEA_URL` overrides) with that section as its notes and `dist/index.js` attached as
-   `opencode-plugin-antigravity-acp-<version>.js`. `pnpm release --dry-run` only checks and prints.
-
-**npm and GitHub.** The package is published to npm as `@josegalre/opencode-plugin-antigravity-acp` from GitHub
-(`git@github.com:JoseGalRe/opencode-plugin-antigravity-acp.git`, remote `github`), never from a laptop:
-
-1. After `pnpm release`, push `main` and the tag to GitHub: `git push github main v<version>`.
-2. `.github/workflows/publish.yml` runs on the `v*` tag: it checks that the tag is package.json's version, runs
-   `pnpm ready` and `pnpm build`, and runs `npm publish` with npm trusted publishing (OIDC, `id-token: write`): no npm
-   token is stored anywhere, and npm adds provenance. The package's trusted publisher on npmjs.com names this repository
-   and `publish.yml`, and must allow `npm publish` (newer configurations allow only `npm stage publish` by default).
-   A version already on npm is skipped, so pushing the tag of a version published by hand is harmless. A second job,
-   `release` (the only one with `contents: write`), then creates or updates the tag's GitHub release like the Gitea
-   one: the CHANGELOG.md section as notes (`scripts/release-notes.ts`) and the build npm got, passed between the jobs
-   as an artifact, attached as `opencode-plugin-antigravity-acp-<version>.js`.
-3. `.github/workflows/ci.yml` is the CI of both GitHub and Gitea (see Toolchain). Actions are pinned to commit SHAs with the
-   version in a comment; update both together.
-
-`repository.url` in package.json must stay the GitHub repository: npm checks it against the provenance. The Gitea
-release asset leaves the npm scope out of its name (`assetName`).
-
-The attached file is the whole plugin: dropped into `~/.config/opencode/plugins/`, OpenCode loads it with the default
-options (verified with 0.1.0).
-
-- Scripts run directly with Node (`node scripts/x.ts`): keep code erasable, and write every relative import, `import
-  type` included, with its `.ts` extension.
-- Functions and closures only; no classes. Strict TypeScript; no `any`, `enum` or non-null assertions.
-- Do not wrap a single standard-library expression (such as `Object.fromEntries(map)`) in a one-line pass-through helper function just to name it: call the standard API directly at the call site.
-- `isolatedDeclarations` is on: every export carries an explicit type (`export const CLIENT_INFO: Implementation`,
-  explicit return types), not an inferred or `as const satisfies` one.
+   `### Patch Changes`, one bullet per change, written for the user). Commit.
+2. `GITEA_TOKEN=… pnpm release` (`scripts/release.ts`; `--dry-run` only checks): it pushes the branch and the tag
+   `v<version>` and creates the Gitea release with that CHANGELOG section and `dist/index.js` attached as
+   `opencode-plugin-antigravity-acp-<version>.js` (the npm scope left out). The attached file is the whole plugin.
+3. `git push github main v<version>`. The tag runs `publish.yml` on GitHub, which publishes
+   `@josegalre/opencode-plugin-antigravity-acp` with npm trusted publishing (OIDC: no npm token anywhere, provenance
+   added; a version already on npm is skipped) and creates the GitHub release like the Gitea one. Never publish from
+   a laptop. The package's trusted publisher on npmjs.com names this repository and `publish.yml` and must allow
+   `npm publish` (newer configurations allow only `npm stage publish` by default). `repository.url` in
+   `package.json` must stay the GitHub repository: npm checks it against the provenance.
 
 ## Code format
 
 `vp fmt` settles spacing inside lines and import order within groups. These conventions are on top of it; follow them
 in new code.
+
+### TypeScript
+
+- Functions and closures only; no classes. Strict TypeScript; no `any`, `enum` or non-null assertions.
+- `isolatedDeclarations` is on: every export carries an explicit type (`export const CLIENT_INFO: Implementation`,
+  explicit return types), not an inferred or `as const satisfies` one.
+- Scripts run directly with Node (`node scripts/x.ts`): keep code erasable, and write every relative import, `import
+  type` included, with its `.ts` extension.
+- Call a standard API directly at the call site rather than through a one-line pass-through helper that only names
+  it (such as `Object.fromEntries(map)`).
 
 ### Types and imports
 
@@ -255,69 +275,3 @@ Group statements into blocks separated by one blank line:
 - In tests, consecutive `expect` calls about the same thing form a block; separate blocks with a blank line, and leave
   one before the closing cleanup (`acp.close();`).
 - In `vite.config.ts`, no blank lines between top-level keys; the `pack` section lists its keys alphabetically.
-
-## Verified facts about `agy acp` (1.5.16, 2026-11-24)
-
-- ACP protocol version 1; `agentInfo.name` is `Antigravity ACP Server`.
-- Capabilities: `loadSession`; sessions `resume`, `close`, `load`, `list`, `additionalDirectories`; prompts with images
-  and embedded context, no audio; `_meta.antigravity.systemPrompt.append`. No MCP http/sse unless
-  `--process-per-session`.
-- `session/new` returns config options `model` (Gemini, Claude and GPT-OSS models are offered to this client; only
-  Gemini is used with `oauth-personal`, see Terms of service),
-  `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode` (`default`, `accept-edits`, `auto`, `plan`).
-- `session/new` also returns the plan in `_meta.antigravity.tier` (`{ name, id, upgradeUri }`), and each session sends
-  `usage_update` with `used` and the context window `size` (1,048,576). Nothing in ACP reports remaining quota.
-- `session/prompt` answers with `usage` (unstable in ACP, missing from the SDK's stable types): per-turn counts where
-  `inputTokens` excludes `cachedReadTokens`, `outputTokens` includes `thoughtTokens`, and on a single-step turn
-  `totalTokens` equals the turn's last `usage_update.used`. On multi-step turns (with tool calls), `usage` sums every
-  internal model call and can exceed the context window, while `usage_update.used` tracks the actual context occupancy.
-  The `usage_update` arrives before the response. Resuming a session sends none.
-- Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
-  `session/resume`.
-- `agy` compacts a session on its own near a server-chosen threshold (reported around 256k tokens on 1M models);
-  `AGY_CLI_AUTO_COMPACT_OVERRIDE` (`700000`, `800K`, `80%`) changes it. A leading `/compact` prompt over ACP runs the
-  compaction: the turn ends `end_turn` with no text.
-- A prompt whose text starts with one of the commands `agy` announces (`available_commands_update`, right after
-  `session/new`: its own and the user's skills) runs that command. OpenCode passes `/schedule …` and the like through
-  as plain text.
-- Files in the prompt: text resources and images are read; a `resource` with a `blob` (a PDF) is ignored. A
-  `resource_link` to a `file://` path is read with `agy`'s `read` tool, also outside the workspace and without a
-  permission request.
-- Closing `agy acp` leaves no child process behind (checked with an open session and after turns).
-- Each `agy` process listens on two loopback ports of its own (one HTTPS, one HTTP) and starts the MCP servers of the
-  user's Antigravity configuration as children; that is the weight of each process, not the plugin.
-
-## Verified facts about OpenCode (2.4.1, 2026-11-24)
-
-Checked against the OpenCode binary and with the built plugin in `opencode run --standalone` against
-`tests/fixtures/fake-agy.ts`. The `aisdk` hooks are not in the public plugin docs: recheck them on OpenCode upgrades.
-
-- A provider whose `package` starts with `aisdk:` goes through the AI SDK route. OpenCode runs the `aisdk` `sdk`
-  hooks and fails with "No AISDK provider plugin returned an SDK" when none sets `input.sdk`; then the `language`
-  hooks, using `input.language ?? sdk.languageModel(id)`. Nothing is installed for the package name.
-- `doStream` receives the headers set in the `model.request` hook, OpenCode's own `x-opencode-session-id`, and the
-  `context` hook's extra `options` under `providerOptions[providerID]`.
-- Tool calls with `providerExecuted: true`, followed by their `tool-result`, show as completed tools.
-- The `title` and `compaction` hooks skip the model call when they set `result`; `model.request` still runs for them
-  (with `kind` `title` or `compaction`), so it must not reject those kinds. `event.messages` in the `title` hook holds
-  OpenCode's title prompt, not the conversation: read `ctx.session.context` for the user's first message.
-- With no variant chosen, `event.model.variant` is `default`: pass only `agy`'s own thinking levels.
-- A message's recorded input is the `finish` usage's `inputTokens.noCache`, not `total`; its output is
-  `outputTokens.total` minus `reasoning`. With `noCache` missing the session shows 0 tokens and 0% context.
-- Permission actions are V2 names: commands are `shell` (V1's `bash`). A rule with no match means `ask`; a `deny`
-  rule rejects `ctx.permission.assert` even under `opencode run --auto`.
-- Models registered after setup (`ctx.provider.reload()`) may come too late for a request made right at start:
-  setup waits for the first discovery when no catalog is saved. With a saved catalog setup starts nothing.
-- The `compaction` hook does not say why it runs. `session.compaction.started` (`reason` `manual` or `auto`) is
-  published just before the hook, but reaches a plugin's `ctx.event.subscribe` a few milliseconds after the hook
-  starts: wait for it in the hook. `opencode api session.compact --param sessionID=… -d '{}'` starts a manual one.
-- After a compaction, the next request starts with a user message holding the summary in
-  `<conversation-checkpoint>…</conversation-checkpoint>`.
-- OpenCode retries a request whose `doStream` throws a plain `Error` (11 attempts seen). The `retry` session hook
-  decides: `event.decision = { retry: false }`.
-- OpenCode drops attachments whose kind (`pdf`, `audio`, `video`, `image`) is missing from the model's
-  `capabilities.input` ("this model does not support pdf input"); other files pass.
-- OpenCode runs `setup` once per location (project directory) in the same server process: per-instance state there
-  multiplies, which is why `agy` is pooled.
-- In a test server, run OpenCode under `env -i` with temporary `XDG_*` directories: inherited `OPENCODE_CONFIG` and
-  `OPENCODE_CLIENT` otherwise load the parent instance's configuration and plugins.
