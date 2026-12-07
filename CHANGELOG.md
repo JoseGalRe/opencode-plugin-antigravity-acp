@@ -1,5 +1,16 @@
 # opencode-plugin-antigravity-acp
 
+## 0.9.0
+
+### Minor Changes
+
+- Conversations you are not using no longer keep their `opencode` MCP server running. `agy` starts one such server per
+  conversation and stopped it only when `agy` itself closed, so every conversation opened since then kept one alive. A
+  conversation with no turn for `idleTimeout` (10 minutes by default) is now closed on its own while `agy` keeps
+  running, and its next turn resumes it where it left off; `0` keeps conversations open as before.
+- Deleting a session in OpenCode closes its Antigravity conversation at once, ends a turn still waiting on a tool, and
+  forgets the saved conversation, so the plugin no longer tries to resume it.
+
 ## 0.8.0
 
 ### Minor Changes
