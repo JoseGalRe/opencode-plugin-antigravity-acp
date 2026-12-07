@@ -16,6 +16,7 @@ import type {
   AgyRuntimeOptions,
   AgySession,
   RequestPermission,
+  SessionActivity,
   SessionOwner,
 } from './runtime.types.ts';
 import type {
@@ -60,6 +61,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
   // Each OpenCode session's tool registry reader (its location's), for the Code Mode catalog.
   const registries = new Map<string, ToolRegistry>();
+
+  // Each open session's operations in flight and its idle close, by OpenCode session.
+  const activity = new Map<string, SessionActivity>();
+
+  // ACP sessions being closed, by OpenCode session: reopening one waits for its `session/close` first.
+  const closing = new Map<string, Promise<void>>();
 
   // Turns outlive a model call when `agy` calls OpenCode's tools through the bridge; without `bridge`, none is offered.
   const turns = createTurnRunner({ ...options.turns, offered });
@@ -121,6 +128,110 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     }
   }
 
+  function activityOf(sessionID: string): SessionActivity {
+    let state = activity.get(sessionID);
+
+    if (!state) {
+      state = { active: 0, timer: undefined };
+      activity.set(sessionID, state);
+    }
+
+    return state;
+  }
+
+  function clearActivity(sessionID: string): void {
+    clearTimeout(activity.get(sessionID)?.timer);
+    activity.delete(sessionID);
+  }
+
+  // Arms the session's idle close once nothing of it runs; a state no longer current (its session closed) stays off.
+  function scheduleSessionIdle(sessionID: string, state: SessionActivity): void {
+    clearTimeout(state.timer);
+
+    state.timer = undefined;
+
+    if (state.active > 0 || activity.get(sessionID) !== state) {
+      return;
+    }
+
+    if (!sessions.has(sessionID)) {
+      activity.delete(sessionID);
+
+      return;
+    }
+
+    if (idleTimeout <= 0) {
+      return;
+    }
+
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      options.log('agy session idle; closing it', sessionID);
+
+      void release(sessionID);
+    }, idleTimeout);
+
+    state.timer.unref();
+  }
+
+  // An operation of one session: it keeps both the session and `agy` from closing while it runs.
+  async function busy<T>(sessionID: string, operation: () => Promise<T>): Promise<T> {
+    const state = activityOf(sessionID);
+
+    state.active += 1;
+    clearTimeout(state.timer);
+    state.timer = undefined;
+
+    try {
+      return await track(operation);
+    } finally {
+      state.active -= 1;
+      scheduleSessionIdle(sessionID, state);
+    }
+  }
+
+  // Closes the session's ACP session, which stops its bridge server, and keeps its ACP ID so the next turn resumes it.
+  // Not an operation of `agy`: closing an idle session never delays closing an idle process.
+  function release(sessionID: string): Promise<void> {
+    const session = sessions.get(sessionID);
+    const current = connection;
+
+    clearActivity(sessionID);
+
+    if (!session || !current) {
+      return closing.get(sessionID) ?? Promise.resolve();
+    }
+
+    sessions.delete(sessionID);
+    bridgedSessions.delete(sessionID);
+
+    const closeAcp = async () => {
+      try {
+        const [{ client }, { id }] = await Promise.all([current, session]);
+
+        owners.delete(id);
+        listeners.delete(id);
+
+        await client.closeSession({ sessionId: id });
+      } catch (error: unknown) {
+        // Once `agy` itself is gone (idle, exited, disposed), so is the session: nothing to report.
+        if (connection === current) {
+          options.log('could not close the agy session', error);
+        }
+      }
+    };
+
+    const closed = closeAcp().finally(() => {
+      if (closing.get(sessionID) === closed) {
+        closing.delete(sessionID);
+      }
+    });
+
+    closing.set(sessionID, closed);
+
+    return closed;
+  }
+
   function reset(): void {
     clearIdleTimer();
     connection = undefined;
@@ -128,6 +239,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     owners.clear();
     sessions.clear();
     bridgedSessions.clear();
+
+    for (const state of activity.values()) {
+      clearTimeout(state.timer);
+    }
+
+    activity.clear();
   }
 
   function appendText(): string | undefined {
@@ -278,7 +395,13 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     return connection;
   }
 
-  function bind(client: AgyClient, id: string, cwd: string, configOptions: readonly SessionConfigOption[] | null | undefined) {
+  function bind(
+    client: AgyClient,
+    sessionID: string,
+    id: string,
+    cwd: string,
+    configOptions: readonly SessionConfigOption[] | null | undefined,
+  ) {
     const values = new Map<string, string>();
 
     for (const option of configOptions ?? []) {
@@ -290,7 +413,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     const session: AgySession = {
       id,
       configure: (configId, value) =>
-        track(async () => {
+        busy(sessionID, async () => {
           if (values.get(configId) === value) {
             return;
           }
@@ -299,7 +422,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           values.set(configId, value);
         }),
       prompt: (prompt, onUpdate, signal) =>
-        track(async () => {
+        busy(sessionID, async () => {
           listeners.set(id, onUpdate);
 
           try {
@@ -311,7 +434,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           }
         }),
       title: () =>
-        track(async () => {
+        busy(sessionID, async () => {
           const { sessions: listed } = await client.listSessions({ cwd });
 
           const match = listed.find((entry) => entry.sessionId === id);
@@ -330,8 +453,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     requestPermission: RequestPermission,
     resumeId: string | undefined,
     tools: readonly BridgeTool[],
+    isCurrent: () => boolean,
   ): Promise<AgySession> {
-    return track(async () => {
+    return busy(sessionID, async () => {
+      // A session closed a moment ago (idle) is resumed only once `agy` has closed it.
+      await closing.get(sessionID);
+
       const { client } = await connect();
 
       const savedId = knownSessions.get(sessionID) ?? resumeId;
@@ -370,15 +497,18 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         configOptions = opened.configOptions;
       }
 
-      knownSessions.set(sessionID, id);
-      owners.set(id, { sessionID, requestPermission });
+      if (isCurrent()) {
+        knownSessions.set(sessionID, id);
+        owners.set(id, { sessionID, requestPermission });
 
-      if (mcpServers.length > 0) {
-        bridgedSessions.add(sessionID);
+        if (mcpServers.length > 0) {
+          bridgedSessions.add(sessionID);
+        }
       }
+
       announce(configOptions);
 
-      return bind(client, id, cwd, configOptions);
+      return bind(client, sessionID, id, cwd, configOptions);
     });
   }
 
@@ -427,14 +557,27 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       let session = sessions.get(sessionID);
 
+      // Asking for an open session restarts its idle close: the turn that asked configures and prompts it next.
+      const state = activity.get(sessionID);
+
+      if (session && state) {
+        scheduleSessionIdle(sessionID, state);
+      }
+
       if (!session) {
-        session = open(sessionID, cwd, requestPermission, resumeId, tools);
+        let opened: Promise<AgySession> | undefined;
 
-        sessions.set(sessionID, session);
+        const isCurrent = () => sessions.get(sessionID) === opened;
 
-        session.catch(() => {
-          if (sessions.get(sessionID) === session) {
+        opened = open(sessionID, cwd, requestPermission, resumeId, tools, isCurrent);
+
+        session = opened;
+        sessions.set(sessionID, opened);
+
+        opened.catch(() => {
+          if (isCurrent()) {
             sessions.delete(sessionID);
+            clearActivity(sessionID);
           }
         });
       }
@@ -450,24 +593,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       knownSessions.delete(sessionID);
       registries.delete(sessionID);
 
-      const session = sessions.get(sessionID);
-      const current = connection;
-
-      if (!session || !current) {
-        return;
-      }
-
-      sessions.delete(sessionID);
-      bridgedSessions.delete(sessionID);
-
-      await track(async () => {
-        const [{ client }, { id }] = await Promise.all([current, session]);
-
-        owners.delete(id);
-        listeners.delete(id);
-
-        await client.closeSession({ sessionId: id });
-      });
+      await release(sessionID);
     },
     dispose: async () => {
       const current = connection;

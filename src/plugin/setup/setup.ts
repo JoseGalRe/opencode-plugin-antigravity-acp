@@ -95,6 +95,12 @@ const COMPACTION_EVENTS = ['session.compaction.started', 'session.compaction.end
 const EXECUTION_EVENTS = ['session.execution.interrupted', 'session.execution.failed', 'session.execution.succeeded'] as const;
 
 /**
+ * The event that says an OpenCode session is gone: its ACP session closes, which stops its tools bridge server, and
+ * its saved ACP session ID is dropped.
+ */
+const DELETION_EVENTS = ['session.deleted'] as const;
+
+/**
  * Scopes every hook to the `antigravity` provider: other providers' requests never reach them.
  */
 const HOOK_OPTIONS = {
@@ -185,10 +191,12 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   }
 
   function learnSessionId(sessionID: string, agySessionId: string): void {
-    if (!rememberSession(savedSessions, sessionID, agySessionId)) {
-      return;
+    if (rememberSession(savedSessions, sessionID, agySessionId)) {
+      saveSessions();
     }
+  }
 
+  function saveSessions(): void {
     const snapshot = Object.fromEntries(savedSessions);
 
     const write = async () => {
@@ -426,16 +434,35 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     };
   }
 
+  async function forgetSession(sessionID: string): Promise<void> {
+    provisionalTitles.delete(sessionID);
+    knownAgyTitles.delete(sessionID);
+    syncedTitles.delete(sessionID);
+
+    if (savedSessions.delete(sessionID)) {
+      saveSessions();
+    }
+
+    // A turn still open (parked on a tool nobody will answer now) ends before its ACP session closes.
+    await runtime.turns.close(sessionID);
+    await runtime.forget(sessionID);
+  }
+
   // OpenCode publishes why a compaction starts right before it runs the hook; the event reaches plugins just after.
   const watchEvents = async () => {
     try {
-      const events = context.event.subscribe({ types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS], signal: stopEvents.signal });
+      const events = context.event.subscribe({
+        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS],
+        signal: stopEvents.signal,
+      });
 
       for await (const event of events) {
         if (event.type === 'session.compaction.started') {
           compactionReasons.started(event.data.sessionID, event.data.reason);
         } else if (event.type === 'session.compaction.ended' || event.type === 'session.compaction.failed') {
           compactionReasons.finished(event.data.sessionID);
+        } else if (event.type === 'session.deleted') {
+          void forgetSession(event.data.sessionID);
         } else {
           runtime.turns.interrupt(event.data.sessionID);
         }

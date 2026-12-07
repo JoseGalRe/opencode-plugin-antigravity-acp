@@ -65,8 +65,10 @@ export type AgyRuntimeOptions = {
    */
   readonly log: (message: string, detail?: unknown) => void;
   /**
-   * How long `agy acp` stays running with no active operations before the runtime closes it, in milliseconds. `0` or
-   * omitted disables idle shutdown and keeps `agy` running until `dispose()`.
+   * How long `agy acp` stays running with no active operations before the runtime closes it, in milliseconds, and how
+   * long one ACP session stays open with none of its own (no turn, parked or streaming, and no configure or title
+   * read) before the runtime closes that session alone, which stops its tools bridge server; the next turn resumes
+   * it. `0` or omitted disables both and keeps `agy` and its sessions open until `dispose()`.
    */
   readonly idleTimeout?: number;
   /**
@@ -261,11 +263,13 @@ export type AgyRuntime = {
    */
   readonly turns: TurnRunner;
   /**
-   * Closes the ACP session of an OpenCode session, if it has one. Safe to call for unknown sessions.
+   * Closes the ACP session of an OpenCode session, if it has one, and forgets its ACP session ID and tool registry, so
+   * a later turn of that OpenCode session starts a new ACP session instead of resuming it. For a deleted OpenCode
+   * session. Safe to call for unknown sessions and more than once. A failed `session/close` is logged, not thrown.
    *
    * @param sessionID The OpenCode session ID.
    *
-   * @returns Resolves once `agy` has closed it.
+   * @returns Resolves once `agy` has closed it, or the close failed.
    *
    * @example
    * ```ts
@@ -298,6 +302,22 @@ export type AgyConnection = {
    * The initialized ACP client on the process's stdio.
    */
   readonly client: AgyClient;
+};
+
+/**
+ * The operations one OpenCode session's ACP session has in flight, and the timer that closes it once it has none for
+ * `idleTimeout`. The runtime holds one per open session and drops it when the session closes.
+ */
+export type SessionActivity = {
+  /**
+   * How many of the session's operations (opening it, configure, prompt, title) are running. A turn parked on a
+   * bridged tool counts: its prompt stays open.
+   */
+  active: number;
+  /**
+   * The pending idle close, or `undefined` while an operation runs or idle closing is off.
+   */
+  timer: ReturnType<typeof setTimeout> | undefined;
 };
 
 /**

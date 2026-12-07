@@ -2,7 +2,7 @@ import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { DEFAULT_AGY_ARGS } from '../process/process.ts';
 
@@ -150,6 +150,12 @@ describe('createAgyRuntime edge cases', () => {
     expect(p1.stopReason).toBe('end_turn');
     expect(p2.stopReason).toBe('end_turn');
 
+    // A `session/close` agy refuses (this server has none) is logged; the session is forgotten all the same.
+    await agy.forget('ses_inline_1');
+
+    expect(agy.existing('ses_inline_1')).toBeUndefined();
+    expect(logs).toContain('could not close the agy session');
+
     const response = await second.prompt([{ type: 'text', text: 'go' }], () => {});
 
     expect(response.stopReason).toBe('end_turn');
@@ -188,5 +194,134 @@ describe('createAgyRuntime edge cases', () => {
 
     expect(seen).toHaveLength(1);
     expect(await second.title()).toBe('Agy: push-title again');
+  });
+});
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Starts a turn that waits on its permission request until `allow` runs: it keeps `agy` busy, so only sessions go idle.
+ */
+async function busyTurn(agy: AgyRuntime): Promise<{ allow: () => void; turn: Promise<unknown> }> {
+  let answer: (() => void) | undefined;
+
+  const waiting: RequestPermission = () =>
+    new Promise((resolve) => {
+      answer = () => resolve({ outcome: { outcome: 'cancelled' } });
+    });
+
+  const session = await agy.session('ses_busy', DIRECTORY, waiting);
+  const turn = session.prompt([{ type: 'text', text: 'permission' }], () => {});
+
+  await vi.waitFor(() => expect(answer).toBeDefined());
+
+  return { allow: () => answer?.(), turn };
+}
+
+describe('createAgyRuntime session lifetime', () => {
+  it('closes a session idle on its own while agy runs another, and resumes it on its next turn', async () => {
+    const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS], 200);
+
+    const idle = await agy.session('ses_idle', DIRECTORY, refuse);
+
+    await idle.prompt([{ type: 'text', text: 'push-title idle' }], () => {});
+    expect(await idle.title()).toBe('Agy: push-title idle');
+
+    const { allow, turn } = await busyTurn(agy);
+
+    await vi.waitFor(() => expect(agy.existing('ses_idle')).toBeUndefined(), { timeout: 2_000 });
+
+    expect(logs).toContain('agy session idle; closing it');
+    expect(agy.existing('ses_busy')).toBeDefined();
+
+    allow();
+    await turn;
+
+    const resumed = await agy.session('ses_idle', DIRECTORY, refuse);
+
+    expect(resumed.id).toBe(idle.id);
+
+    // `session/close` reached agy: the resumed session has lost the title the closed one had in this process.
+    expect(await resumed.title()).toBeUndefined();
+    expect(logs).not.toContain('agy acp idle; closing process');
+  });
+
+  it('restarts the idle close of a session each time a turn asks for it', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS], 300);
+
+    const { allow, turn } = await busyTurn(agy);
+
+    await agy.session('ses_watched', DIRECTORY, refuse);
+    await sleep(200);
+
+    await agy.session('ses_watched', DIRECTORY, refuse);
+    await sleep(200);
+
+    // Without the second request it would have closed 300 ms after it opened.
+    expect(agy.existing('ses_watched')).toBeDefined();
+
+    await vi.waitFor(() => expect(agy.existing('ses_watched')).toBeUndefined(), { timeout: 2_000 });
+
+    allow();
+    await turn;
+  });
+
+  it('closes a session forgotten twice once, and reopens it as a new session after the close', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const first = await agy.session('ses_gone', DIRECTORY, refuse);
+    const forgotten = Promise.all([agy.forget('ses_gone'), agy.forget('ses_gone')]);
+    const reopened = await agy.session('ses_gone', DIRECTORY, refuse);
+
+    await forgotten;
+
+    expect(reopened.id).not.toBe(first.id);
+    expect(agy.existing('ses_gone')).toBeDefined();
+
+    // Forgotten again while it is still closing and reopening: each close ends, and the last one leaves it closed.
+    const closingAgain = agy.forget('ses_gone');
+    const reopening = agy.session('ses_gone', DIRECTORY, refuse);
+    const closingLast = agy.forget('ses_gone');
+
+    await Promise.all([closingAgain, reopening, closingLast]);
+
+    expect(agy.existing('ses_gone')).toBeUndefined();
+
+    // The in-flight open did not re-record its ID after the forget: opening again starts a fresh session.
+    const fresh = await agy.session('ses_gone', DIRECTORY, refuse);
+
+    expect(fresh.id).not.toBe((await reopening).id);
+  });
+
+  it('does not arm an idle close for a call on a closed session handle', async () => {
+    const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS], 150);
+
+    const { allow, turn } = await busyTurn(agy);
+    const closed = await agy.session('ses_stale', DIRECTORY, refuse);
+
+    await agy.forget('ses_stale');
+    await closed.title();
+
+    await sleep(250);
+
+    expect(logs).not.toContain('agy session idle; closing it');
+
+    allow();
+    await turn;
+  });
+
+  it('logs nothing for a close cut short by agy ending', async () => {
+    const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    await agy.session('ses_cut', DIRECTORY, refuse);
+
+    const forgotten = agy.forget('ses_cut');
+
+    await agy.dispose();
+    await forgotten;
+
+    expect(logs).not.toContain('could not close the agy session');
   });
 });

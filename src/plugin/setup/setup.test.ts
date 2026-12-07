@@ -76,6 +76,7 @@ afterAll(() => {
 
 type CompactionEvent =
   | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
+  | { type: 'session.deleted'; data: { sessionID: string } }
   | { type: 'session.compaction.started'; data: { sessionID: string; reason: 'manual' | 'auto' } }
   | { type: 'session.compaction.ended'; data: { sessionID: string } }
   | { type: 'session.compaction.failed'; data: { sessionID: string } };
@@ -577,6 +578,47 @@ describe('setup', () => {
     await harness.sessionHooks.compaction?.(compaction);
 
     expect(compaction.result?.summary).toContain('Conversation compacted.');
+
+    // The parked turn is gone: its late result continues nothing.
+    const late = await model?.doStream({
+      ...first,
+      prompt: [
+        ...first.prompt,
+        { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'skill', input: {} }] },
+        {
+          role: 'tool',
+          content: [{ type: 'tool-result', toolCallId, toolName: 'skill', output: { type: 'text', value: 'x' } }],
+        },
+      ],
+    });
+
+    expect((late ? await collect(late.stream) : []).map((part) => part.type)).toEqual(['stream-start', 'finish']);
+  });
+
+  it('ends the parked turn of a deleted session, closes its agy session and drops its saved ACP session ID', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+
+    const first: CallOptions = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+      headers: { [SESSION_HEADER]: 'ses_deleted' },
+      tools: [SKILL_TOOL],
+    };
+
+    const parked = await model?.doStream(first);
+    const toolCall = (parked ? await collect(parked.stream) : []).find((part) => part.type === 'tool-call');
+    const toolCallId = toolCall?.type === 'tool-call' ? toolCall.toolCallId : '';
+
+    await vi.waitFor(() => expect(harness.storage.get('sessions')).toHaveProperty('ses_deleted'));
+
+    // An unknown session is deleted as well: nothing of it is saved or open.
+    harness.emitEvent({ type: 'session.deleted', data: { sessionID: 'ses_unknown' } });
+    harness.emitEvent({ type: 'session.deleted', data: { sessionID: 'ses_deleted' } });
+
+    await vi.waitFor(() => expect(harness.storage.get('sessions')).not.toHaveProperty('ses_deleted'));
 
     // The parked turn is gone: its late result continues nothing.
     const late = await model?.doStream({

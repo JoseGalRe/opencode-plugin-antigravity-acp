@@ -27,8 +27,10 @@ export type AntigravityOptions = {
    */
   readonly autoCompact?: string;
   /**
-   * How long `agy acp` stays running with no active turns before the plugin closes it, in milliseconds. `0` disables
-   * idle shutdown and keeps `agy` running until OpenCode closes. Defaults to `DEFAULT_IDLE_TIMEOUT`.
+   * How long `agy acp` stays running with no active turns before the plugin closes it, in milliseconds, and how long
+   * one ACP session stays open without a turn of its own before the plugin closes that session alone (its tools
+   * bridge server stops with it). `0` disables both and keeps `agy` and its sessions open until OpenCode closes.
+   * Defaults to `DEFAULT_IDLE_TIMEOUT`.
    */
   readonly idleTimeout: number;
   /**

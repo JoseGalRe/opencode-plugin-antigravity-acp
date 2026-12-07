@@ -225,7 +225,7 @@ Every option is optional.
 | `command`      | `"agy"`    | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
 | `args`         | `[]`       | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
 | `autoCompact`  | `agy`'s    | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
-| `idleTimeout`  | `"10m"`    | Close `agy` after this long with no turns (`"30s"`, `"1h"`), or `0` to keep it running                       |
+| `idleTimeout`  | `"10m"`    | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
 | `tools`        | `true`     | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
 | `toolsPrompt`  | `true`     | The note on those tools in `agy`'s system prompt and the Code Mode catalog; your own text, or `false`        |
 | `catalogLimit` | `4096`     | The most characters of the Code Mode catalog                                                                 |
@@ -243,8 +243,9 @@ plugin asks `agy` for its models, which opens and closes an ACP session without 
 starts launch nothing: `agy` starts with the first Antigravity turn, and the session that turn opens refreshes the
 list. One `agy` process serves every project the OpenCode server has open; it closes automatically after `idleTimeout`
 (10 minutes by default) with no active turns, or when the last project closes, and reopens conversations with
-`session/resume` on the next turn. Each model's context window is taken from what `agy` reports during a turn and saved
-with the list.
+`session/resume` on the next turn. While it runs, a conversation with no turn for `idleTimeout` is closed on its own,
+which also stops its `opencode` MCP server, and one you delete in OpenCode is closed at once. Each model's context
+window is taken from what `agy` reports during a turn and saved with the list.
 
 ## Development
 

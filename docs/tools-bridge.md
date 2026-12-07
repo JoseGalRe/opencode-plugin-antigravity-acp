@@ -78,6 +78,13 @@ late (22 at setup, 55 after 20 s); the rules never change, and both channels rea
 - `agy` cutting a call OpenCode has not answered (its 3-minute limit, `notifications/cancelled`) cancels the whole
   ACP turn (decided 2026-12-02). The late result's `doStream` streams what was buffered and the turn's `finish`
   (`cancelled`). A result no live turn issued gets a stream with only `finish` `stop`.
+- `agy` starts one bridge server per ACP session and stops it on `session/close` (see `docs/verified-facts.md`), so
+  the runtime keeps the number of servers to the sessions in use: an ACP session with no operation of its own (no
+  turn, parked or streaming, no configure or title read) for `idleTimeout` is closed alone, and the next turn resumes
+  it with the bridge (decided 2026-12-07). The close is not an operation of `agy`: it never delays the process's own
+  idle close. Reopening a session that is still closing waits for the close. `session.deleted` ends the session's
+  open turn, closes its ACP session and drops its saved ACP session ID (`runtime.forget`). One shared server for
+  every session is not possible over ACP `mcpServers`.
 - If the bridge cannot listen, `agy` starts without it (logged) and sessions get `mcpServers: []`.
 - Manual mode (the bridge in the user's `mcp_config.json`, to lift the 3-minute limit) is **not supported** in v1:
   the per-runtime socket and token exist only in the arguments of the entry the plugin passes over ACP, and handing
