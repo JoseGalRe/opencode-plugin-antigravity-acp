@@ -27,6 +27,7 @@ import type { AgyCatalog } from '../../opencode/models/models.types.ts';
 import type { SessionMessages } from './setup.types.ts';
 import type { Model, Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
+import type { ProviderEditor } from '@opencode/plugin/promise/provider';
 import type { SessionHooks } from '@opencode/plugin/promise/session';
 
 /**
@@ -482,19 +483,20 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   void watchEvents();
 
-  try {
-    await context.provider.transform((editor) => {
-      editor.add({
-        info: {
-          id: toProviderId(PROVIDER_ID),
-          name: 'Antigravity',
-          activation: 'enabled',
-          package: PROVIDER_PACKAGE,
-        },
-        models,
-      });
+  const transform = (editor: ProviderEditor) => {
+    editor.add({
+      info: {
+        id: toProviderId(PROVIDER_ID),
+        name: 'Antigravity',
+        activation: 'enabled',
+        package: PROVIDER_PACKAGE,
+      },
+      models,
     });
+  };
 
+  try {
+    await context.provider.transform(transform);
     await context.aisdk.hook('sdk', sdkCallback, HOOK_OPTIONS);
     await context.aisdk.hook('language', languageCallback, HOOK_OPTIONS);
     await context.session.hook('model.request', modelRequestCallback, HOOK_OPTIONS);
