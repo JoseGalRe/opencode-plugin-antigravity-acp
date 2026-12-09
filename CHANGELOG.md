@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.11.1
+
+### Patch Changes
+
+- Audio and video you attach by path, such as `@clip.mp4`, now reach Antigravity too. 0.11.0 read back only files
+  pasted or uploaded into the message, so a file named by its path still reached the model as "this model does not
+  support video input".
+
 ## 0.11.0
 
 ### Minor Changes
