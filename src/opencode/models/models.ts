@@ -167,7 +167,8 @@ export function toModelInfo(model: AgyModel, thoughtLevels: readonly string[]): 
     capabilities: {
       tools: true,
       // agy 1.5.27 takes PDF, audio and video embedded (a PDF verified 2026-12-09); older versions read a PDF through a
-      // `resource_link` and get audio and video only as links.
+      // `resource_link` and get audio and video only as links. OpenCode 2.5.0 still refuses audio and video for an
+      // `ai-sdk` model whatever this list says; it is kept for when OpenCode passes them.
       input: ['text', 'image', 'pdf', 'audio', 'video'],
       output: ['text'],
     },

@@ -124,6 +124,11 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   decides: `event.decision = { retry: false }`.
 - OpenCode drops attachments whose kind (`pdf`, `audio`, `video`, `image`) is missing from the model's
   `capabilities.input` ("this model does not support pdf input"); other files pass.
+- OpenCode 2.5.0 (2026-12-09) also drops audio and video for a model whose `api.name` is not `generate-content` or
+  `interactions`, whatever `capabilities.input` says. Models from the `aisdk` hooks have `api.name` `ai-sdk`, so
+  `antigravity` models never get them: `opencode run -f beeps.wav` and `-f clip.mp4` reached the model as
+  `ERROR: Cannot read "<name>" (this model does not support audio input). Inform the user.` A PDF passes.
+  OpenChamber (2.9) sends audio and video as a note with the saved file's path for every model, for the same reason.
 - Models registered after setup (`ctx.provider.reload()`) may come too late for a request made right at start:
   setup waits for the first discovery when no catalog is saved. With a saved catalog setup starts nothing.
 

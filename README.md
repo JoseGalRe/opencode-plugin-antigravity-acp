@@ -96,9 +96,11 @@ Every option is optional.
   `read`, searches as `grep`, fetches as `webfetch`, anything else as `antigravity`. With no matching rule OpenCode
   asks you.
 - **`agy` can use OpenCode's tools**: see [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity).
-- **Attachments.** Text files and images go in the prompt, and so do PDFs, audio and video up to 20 MB with `agy`
-  1.5.27 or later, which its model reads itself. Larger files, other kinds, and media with an older `agy` are written
-  to a private temporary directory, removed when OpenCode closes, and `agy` reads them with its own `read` tool.
+- **Attachments.** Text files and images go in the prompt, and so do PDFs up to 20 MB with `agy` 1.5.27 or later,
+  which its model reads itself. Larger files, other kinds, and PDFs with an older `agy` are written to a private
+  temporary directory, removed when OpenCode closes, and `agy` reads them with its own `read` tool. Audio and video
+  do not reach `agy` yet: OpenCode 2.5.0 hands them only to models on Google's own APIs and tells any other model it
+  "does not support audio input". The plugin already sends them up to 20 MB for when OpenCode lets them through.
 - **Forks keep the conversation.** Forking a whole `antigravity` session in OpenCode continues `agy`'s conversation in
   the fork (`agy` 1.5.23 or later). A fork cut at an earlier message starts a new `agy` conversation: `agy` can only
   fork whole conversations.
