@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.9.1
+
+### Patch Changes
+
+- Setting `models` to `"all"` now lists Claude and the other models `agy` offers on the next start. Before, a model
+  list saved while `models` was `"gemini"` kept showing only Gemini models until a conversation ran. The saved list now
+  records the `models` setting it was made under, and a list that lacks models is read from `agy` again.
+
 ## 0.9.0
 
 ### Minor Changes
