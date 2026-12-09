@@ -6,6 +6,16 @@ import type { BridgeResponse } from '../bridge/bridge.types.ts';
 export const FALLBACK_PROTOCOL_VERSION = '2025-06-18';
 
 /**
+ * The `_meta` every tool in `tools/list` carries. Since agy 1.5.26 the tools of an ACP client's MCP servers load
+ * lazily: the model sees only the generic `call_mcp_tool`, not their names or descriptions (so neither the Code Mode
+ * catalog in `execute`'s). `antigravity/alwaysLoad` shows a tool to the model as `mcp_opencode_<tool>` with its
+ * description, as every version before (verified with agy 1.5.27, 2026-12-09).
+ */
+export const ALWAYS_LOAD: Readonly<Record<string, boolean>> = {
+  'antigravity/alwaysLoad': true,
+};
+
+/**
  * What the MCP server reads, writes and is configured by. The bridge entry passes the process's stdio and environment;
  * tests pass streams of their own.
  */

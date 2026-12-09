@@ -58,7 +58,9 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 `gemini-4-neon`.
 
 - A stdio server in `session/new` `mcpServers` is started per session (`initialize`, `tools/list`) and gets `SIGTERM`
-  on `session/close`. The model sees each tool directly as `mcp_<server>_<tool>`.
+  on `session/close`. The model sees each tool directly as `mcp_<server>_<tool>`. Since 1.5.26 it does not (checked
+  with 1.5.27, 2026-12-09): it sees only `call_mcp_tool`, not the tool's name or description, unless the tool in
+  `tools/list` carries `_meta["antigravity/alwaysLoad"]: true`, which shows it as before.
 - Before each `tools/call`, `agy` sends `session/request_permission` (`allow` / `deny`) for the call, and reports it as
   a `tool_call` (`kind: other`) whose `rawInput` adds a `toolSummary` that the MCP arguments do not carry.
 - Each `tools/call` carries `_meta` with `antigravity.google/conversation_id` (the ACP session ID),

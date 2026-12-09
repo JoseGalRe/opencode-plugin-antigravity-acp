@@ -4,7 +4,7 @@ import { parseArgs } from 'node:util';
 
 import { BRIDGE_ARG_OPTIONS, BRIDGE_SERVER_NAME, SESSION_ARG, SOCKET_ARG, TOKEN_ARG } from '../bridge/bridge.types.ts';
 
-import { FALLBACK_PROTOCOL_VERSION } from './server.types.ts';
+import { ALWAYS_LOAD, FALLBACK_PROTOCOL_VERSION } from './server.types.ts';
 
 import type { BridgeTool, CallToolResult, McpContent } from '../bridge/bridge.types.ts';
 import type {
@@ -108,8 +108,10 @@ export async function runMcpServer(io: McpServerIo): Promise<void> {
 
   async function list(id: JsonRpcId): Promise<void> {
     const result = await forward({ type: 'list' });
+    const tools = result && 'tools' in result ? result.tools : [];
 
-    send({ id, result: { tools: result && 'tools' in result ? result.tools : [] } });
+    // Each tool is shown to the model by name and description, not behind `call_mcp_tool` (agy 1.5.26 and later).
+    send({ id, result: { tools: tools.map((tool) => ({ ...tool, _meta: ALWAYS_LOAD })) } });
   }
 
   function request(id: JsonRpcId, method: string, params: Readonly<Record<string, unknown>>): void {

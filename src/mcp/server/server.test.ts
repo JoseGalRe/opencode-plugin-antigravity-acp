@@ -302,7 +302,12 @@ describe('runMcpServer', () => {
 
     const client = startServer(argsOf(await endpointFor(bridge, 'ses_1')));
 
-    expect(await client.request('tools/list')).toEqual({ jsonrpc: '2.0', id: 1, result: { tools: [SKILL] } });
+    // Each tool asks agy to show it to the model directly, not behind `call_mcp_tool` (agy 1.5.26).
+    expect(await client.request('tools/list')).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: { tools: [{ ...SKILL, _meta: { 'antigravity/alwaysLoad': true } }] },
+    });
 
     expect(
       await client.request('tools/call', { name: 'skill', arguments: { name: 'tdd' }, _meta: { progressToken: 1 } }),

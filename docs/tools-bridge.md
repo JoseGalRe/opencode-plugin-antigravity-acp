@@ -28,7 +28,9 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
 1. `tools/list` returns the session's bridgeable tools; every request records them again (also when empty), and a
    call for a tool the session's latest request does not offer is refused with an MCP error result. `agy` reads the
    list once, at server start (`listChanged` is `false`), so a session opened by a request with nothing to bridge
-   never gets the bridge in that `agy` process.
+   never gets the bridge in that `agy` process. Each tool carries `_meta["antigravity/alwaysLoad"]: true`
+   (`ALWAYS_LOAD`): since agy 1.5.26 a client's MCP tools otherwise load lazily, and the model would see only the
+   generic `call_mcp_tool`, without the tools' names, their descriptions or the Code Mode catalog.
 2. `agy`'s permission request for exactly `mcp_opencode_<tool>`, `<tool>` bridged for that session, is allowed at
    once, and its `tool_call` updates are not streamed: OpenCode applies its own rules and shows the call when it runs
    the tool. Any other name (`mcp_opencode_db_query` from a server `opencode_db`) goes through OpenCode's rules and is
