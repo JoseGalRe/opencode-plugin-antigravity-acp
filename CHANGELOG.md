@@ -1,5 +1,23 @@
 # opencode-plugin-antigravity-acp
 
+## 0.10.0
+
+### Minor Changes
+
+- PDFs, audio and video up to 20 MB now go in the prompt itself with `agy` 1.5.27 or later, and its model reads them
+  directly. Larger files, other kinds, and media with an older `agy` are still written to a temporary file that `agy`
+  reads with its own tools. Antigravity models now accept audio and video attachments.
+- Forking a whole `antigravity` session in OpenCode now continues `agy`'s conversation in the fork (`agy` 1.5.23 or
+  later). A fork cut at an earlier message starts a new `agy` conversation, as before.
+- The plugin registers an RPC, `antigravity`, whose `usage` method answers what `agy usage` reports: the weekly and
+  5-hour limits of each model group, as the share left and when it refreshes. It is read again after each turn,
+  cached for a minute and announced with the `updated` event, and spends no quota.
+
+### Patch Changes
+
+- With `agy` 1.5.26 or later the model saw OpenCode's tools only behind a generic `call_mcp_tool`, without their
+  names or descriptions (so neither the Code Mode catalog). They show as `mcp_opencode_<tool>` again.
+
 ## 0.9.1
 
 ### Patch Changes
