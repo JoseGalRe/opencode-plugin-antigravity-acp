@@ -35,7 +35,7 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       throw new Error(`Antigravity needs the OpenCode session; the ${SESSION_HEADER} header is missing`);
     }
 
-    const prompt = await toAcpPrompt(options.prompt, context.stageFile);
+    const prompt = await toAcpPrompt(options.prompt, context.stageFile, context.runtime.embedsMedia);
 
     if (prompt.length === 0) {
       // No new user input: the model call that brings back the results of the tools a parked turn asked for.
@@ -66,6 +66,7 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       savedId,
       tools,
       context.toolRegistry,
+      context.forkSource?.(sessionID),
     );
 
     context.onSessionId?.(sessionID, session.id);

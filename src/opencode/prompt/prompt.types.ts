@@ -11,8 +11,9 @@ export type UserPart = Extract<PromptMessage, { role: 'user' }>['content'][numbe
 export type FilePart = Extract<UserPart, { type: 'file' }>;
 
 /**
- * A file attached to a user message that `agy` only reads from disk: anything but text and images. `agy` 1.5.16
- * ignores such files embedded in the prompt, and reads one it is given a `resource_link` to.
+ * A file attached to a user message that `agy` reads from disk: anything but text and images, unless `agy` takes it
+ * embedded (audio, video and PDF up to 20 MB with agy 1.5.27). `agy` 1.5.16 ignores such files embedded in the prompt,
+ * and reads one it is given a `resource_link` to.
  */
 export type StagedFile = {
   /**
@@ -42,3 +43,16 @@ export type StagedFile = {
  * ```
  */
 export type StageFile = (file: StagedFile) => Promise<string>;
+
+/**
+ * Says whether `agy` takes audio, video and PDF files embedded in the prompt. Called only for a prompt that has such
+ * a file.
+ *
+ * @returns Resolves to `true` when it does; a rejection fails the prompt's conversion.
+ *
+ * @example
+ * ```ts
+ * const embedsMedia: EmbedsMedia = () => runtime.embedsMedia();
+ * ```
+ */
+export type EmbedsMedia = () => Promise<boolean>;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { parseSessionMapping, rememberSession } from './sessions.ts';
+import { forksWholeConversation, parseSessionMapping, rememberSession } from './sessions.ts';
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 describe('session mapping', () => {
@@ -28,5 +28,27 @@ describe('session mapping', () => {
       ses_0: 'agy-0',
       [`ses_${MAX_SAVED_SESSIONS - 1}`]: `agy-${MAX_SAVED_SESSIONS - 1}`,
     });
+  });
+});
+
+describe('forksWholeConversation', () => {
+  const messages = [
+    { id: 'm1', type: 'user' },
+    { id: 'm2', type: 'assistant' },
+    { id: 'm3', type: 'user' },
+    { id: 'm4', type: 'assistant' },
+    { id: 'm5', type: 'idle' },
+  ];
+
+  it('is true when no turn of the parent comes after the cut', () => {
+    expect(forksWholeConversation(messages, { type: 'through', messageID: 'm4' })).toBe(true);
+    expect(forksWholeConversation(messages, { type: 'through', messageID: 'm5' })).toBe(true);
+    expect(forksWholeConversation(messages, { type: 'before', messageID: 'm5' })).toBe(true);
+  });
+
+  it('is false when turns were left out or the cut is unknown', () => {
+    expect(forksWholeConversation(messages, { type: 'through', messageID: 'm2' })).toBe(false);
+    expect(forksWholeConversation(messages, { type: 'before', messageID: 'm4' })).toBe(false);
+    expect(forksWholeConversation(messages, { type: 'through', messageID: 'gone' })).toBe(false);
   });
 });

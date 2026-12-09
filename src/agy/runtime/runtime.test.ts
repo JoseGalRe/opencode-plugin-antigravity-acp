@@ -8,7 +8,7 @@ import { DEFAULT_AGY_ARGS } from '../process/process.ts';
 
 import { createAgyRuntime } from './runtime.ts';
 
-import type { AgyRuntime, RequestPermission } from './runtime.types.ts';
+import type { AgyRuntime, AgySession, RequestPermission } from './runtime.types.ts';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
 
@@ -35,6 +35,18 @@ function createRuntime(command: string, args: readonly string[], idleTimeout = 0
   return { agy: runtime, logs };
 }
 
+async function answerOf(session: AgySession, text: string): Promise<string> {
+  const chunks: string[] = [];
+
+  await session.prompt([{ type: 'text', text }], (update) => {
+    if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+      chunks.push(update.content.text);
+    }
+  });
+
+  return chunks.join('');
+}
+
 describe('createAgyRuntime edge cases', () => {
   it('clears failed connection, catalog and session state when agy cannot start', async () => {
     const { agy, logs } = createRuntime('/nonexistent/agy', [...DEFAULT_AGY_ARGS]);
@@ -52,6 +64,62 @@ describe('createAgyRuntime edge cases', () => {
 
     await agy.dispose();
     await expect(pending).rejects.toThrow(/closed|Connection/);
+  });
+
+  it('says whether agy takes audio, video and PDF embedded, from its prompt capabilities', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    await expect(agy.embedsMedia()).resolves.toBe(true);
+
+    const older = createAgyRuntime({
+      process: {
+        command: process.execPath,
+        args: [FAKE_AGY, ...DEFAULT_AGY_ARGS],
+        cwd: DIRECTORY,
+        extraEnv: { FAKE_AGY_NO_APPEND: '1' },
+      },
+      log: () => {},
+      idleTimeout: 0,
+    });
+
+    try {
+      await expect(older.embedsMedia()).resolves.toBe(false);
+    } finally {
+      await older.dispose();
+    }
+  });
+
+  it('forks the session it is given when it has none to resume, and starts a new one when it cannot fork', async () => {
+    const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const parent = await agy.session('ses_parent', DIRECTORY, refuse);
+    const child = await agy.session('ses_child', DIRECTORY, refuse, undefined, [], undefined, parent.id);
+
+    expect(await answerOf(child, 'show-fork')).toBe(`forked from: ${parent.id}`);
+
+    const lost = await agy.session('ses_lost', DIRECTORY, refuse, undefined, [], undefined, 'gone-1');
+
+    expect(await answerOf(lost, 'show-fork')).toBe('forked from: none');
+    expect(logs).toContain('could not fork agy session; starting a new one');
+
+    const older = createAgyRuntime({
+      process: {
+        command: process.execPath,
+        args: [FAKE_AGY, ...DEFAULT_AGY_ARGS],
+        cwd: DIRECTORY,
+        extraEnv: { FAKE_AGY_NO_APPEND: '1' },
+      },
+      log: () => {},
+      idleTimeout: 0,
+    });
+
+    try {
+      const unforked = await older.session('ses_old', DIRECTORY, refuse, undefined, [], undefined, parent.id);
+
+      expect(await answerOf(unforked, 'show-fork')).toBe('forked from: none');
+    } finally {
+      await older.dispose();
+    }
   });
 
   it('forgets open and unknown sessions, and skips redundant configure calls', async () => {

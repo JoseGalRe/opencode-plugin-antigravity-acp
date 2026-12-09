@@ -9,6 +9,7 @@ import type {
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
+  SessionConfigOption,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
 
@@ -154,6 +155,19 @@ export type AgySession = {
  */
 export type AgyRuntime = {
   /**
+   * Whether `agy` takes audio, video and PDF files embedded in a prompt: it says so with `promptCapabilities.audio` in
+   * `initialize`, which came with that support (agy 1.5.27). Older versions ignore such files, which then go as links.
+   * Starts `agy` when it is not running.
+   *
+   * @returns Resolves to `true` when `agy` takes them; rejects when `agy` cannot start.
+   *
+   * @example
+   * ```ts
+   * const block = (await runtime.embedsMedia()) ? embedded : await linked();
+   * ```
+   */
+  readonly embedsMedia: () => Promise<boolean>;
+  /**
    * Reads what `agy` offers this client by opening and closing a session; no prompt, so no quota is spent. The
    * answer is kept; a failed read is retried on the next call. Listeners of `watchCatalog` hear it too.
    *
@@ -208,6 +222,10 @@ export type AgyRuntime = {
    * @param registry Reads OpenCode's tool registry for the Code Mode catalog in `execute`'s description; every call
    * records it for the session, and it is called each time the bridge's MCP server lists the session's tools, at most
    * 2 s waited for. Omitted: the catalog leaves out the groups.
+   * @param forkFrom The ACP session of the OpenCode session this one was forked from, when OpenCode copied its whole
+   * conversation: with no session to resume, the new one starts as a `session/fork` of it (when `agy` offers
+   * `sessionCapabilities.fork`), keeping its history and appended system prompt text. A failed fork opens a new
+   * session. Omitted: a new session.
    *
    * @returns The ACP session.
    *
@@ -223,6 +241,7 @@ export type AgyRuntime = {
     resumeId?: string,
     tools?: readonly BridgeTool[],
     registry?: ToolRegistry,
+    forkFrom?: string,
   ) => Promise<AgySession>;
   /**
    * The ACP session of an OpenCode session, only when one was already opened in the current `agy` process. Unlike
@@ -302,6 +321,20 @@ export type AgyConnection = {
    * The initialized ACP client on the process's stdio.
    */
   readonly client: AgyClient;
+};
+
+/**
+ * An ACP session as it was opened: created, resumed or forked.
+ */
+export type OpenedAcpSession = {
+  /**
+   * The ACP session ID.
+   */
+  readonly id: string;
+  /**
+   * The config options `agy` answered with (model, thinking level, mode); `null` or `undefined` when it sent none.
+   */
+  readonly configOptions: readonly SessionConfigOption[] | null | undefined;
 };
 
 /**

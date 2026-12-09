@@ -91,6 +91,20 @@ export type LanguageModelContext = {
    */
   readonly savedSessionId?: (sessionID: string) => string | undefined;
   /**
+   * Looks up the ACP session to fork for an OpenCode session that was forked with its whole conversation and has no
+   * ACP session yet. When omitted or returning `undefined`, a new session is opened.
+   *
+   * @param sessionID The OpenCode session ID.
+   *
+   * @returns The ACP session ID of the session it was forked from, or `undefined`.
+   *
+   * @example
+   * ```ts
+   * forkSource: (sessionID) => pendingForks.get(sessionID),
+   * ```
+   */
+  readonly forkSource?: (sessionID: string) => string | undefined;
+  /**
    * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
    *
    * @param sessionID The OpenCode session ID.

@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
-import type { FilePart, StageFile } from './prompt.types.ts';
+import type { EmbedsMedia, FilePart, StageFile } from './prompt.types.ts';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
 /**
@@ -34,20 +34,32 @@ const BACKGROUND_COMMANDS: ReadonlySet<string> = new Set([
 const COMMAND_PATTERN = /^\/([A-Za-z][\w-]*)(?=\s|$)/;
 
 /**
+ * The largest file sent embedded, in bytes: `agy` refuses a larger one before the turn starts (`media exceeds 20MB
+ * limit`, agy 1.5.27), so it goes as a link instead.
+ */
+const MEDIA_LIMIT = 20_000_000;
+
+/**
  * Converts the new user input of an OpenCode prompt into ACP content blocks. `agy` keeps the conversation itself,
  * so only the user messages after the last assistant message are sent: earlier turns, OpenCode's system prompt and
  * its tool definitions are not. Neither is the `<conversation-checkpoint>` OpenCode replays after a compaction: the
  * compacted context lives in `agy`'s session.
  *
- * Text and images are sent in the prompt. Any other file is written with `stageFile` and sent as a `resource_link`,
- * which `agy` reads with its own tools: it ignores such files embedded in the prompt (agy 1.5.16).
+ * Text and images are sent in the prompt, and so are audio, video and PDF files up to 20 MB when `agy` takes them
+ * (agy 1.5.27), which its model then reads itself. Any other file is written with `stageFile` and sent as a
+ * `resource_link`, which `agy` reads with its own tools: older versions ignore such files embedded (agy 1.5.16).
  *
  * @param prompt The prompt of one model call, as OpenCode sends it to `doStream`.
  * @param stageFile Writes a file that has to be sent as a link.
+ * @param embedsMedia Says whether `agy` takes audio, video and PDF files embedded.
  *
  * @returns The blocks for `session/prompt`, empty when the prompt ends without new user input.
  */
-export async function toAcpPrompt(prompt: readonly PromptMessage[], stageFile: StageFile): Promise<ContentBlock[]> {
+export async function toAcpPrompt(
+  prompt: readonly PromptMessage[],
+  stageFile: StageFile,
+  embedsMedia: EmbedsMedia,
+): Promise<ContentBlock[]> {
   const blocks: ContentBlock[] = [];
 
   let start = prompt.length;
@@ -76,7 +88,7 @@ export async function toAcpPrompt(prompt: readonly PromptMessage[], stageFile: S
           blocks.push({ type: 'text', text: part.text });
         }
       } else {
-        blocks.push(await fileBlock(part, stageFile));
+        blocks.push(await fileBlock(part, stageFile, embedsMedia));
       }
     }
   }
@@ -100,7 +112,11 @@ export function backgroundCommand(blocks: readonly ContentBlock[]): string | und
   return name !== undefined && BACKGROUND_COMMANDS.has(name) ? name : undefined;
 }
 
-async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentBlock> {
+function isMedia(mediaType: string): boolean {
+  return mediaType.startsWith('audio/') || mediaType.startsWith('video/') || mediaType === 'application/pdf';
+}
+
+async function fileBlock(part: FilePart, stageFile: StageFile, embedsMedia: EmbedsMedia): Promise<ContentBlock> {
   const { data, mediaType, filename } = part;
 
   if (data instanceof URL) {
@@ -120,6 +136,23 @@ async function fileBlock(part: FilePart, stageFile: StageFile): Promise<ContentB
         uri: `file:///${encodeURIComponent(filename ?? 'attachment')}`,
         mimeType: mediaType,
         text: Buffer.from(bytes).toString('utf8'),
+      },
+    };
+  }
+
+  if (isMedia(mediaType) && bytes.byteLength <= MEDIA_LIMIT && (await embedsMedia())) {
+    const base64 = Buffer.from(bytes).toString('base64');
+
+    if (mediaType.startsWith('audio/')) {
+      return { type: 'audio', data: base64, mimeType: mediaType };
+    }
+
+    return {
+      type: 'resource',
+      resource: {
+        uri: `file:///${encodeURIComponent(filename ?? 'attachment')}`,
+        mimeType: mediaType,
+        blob: base64,
       },
     };
   }

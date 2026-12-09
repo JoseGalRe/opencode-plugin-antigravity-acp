@@ -5,9 +5,11 @@ import { describe, expect, it } from 'vite-plus/test';
 import { backgroundCommand, toAcpPrompt } from './prompt.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
-import type { StagedFile, StageFile } from './prompt.types.ts';
+import type { EmbedsMedia, StagedFile, StageFile } from './prompt.types.ts';
 
 const refuseStaging: StageFile = () => Promise.reject(new Error('nothing should be staged'));
+
+const withoutMedia: EmbedsMedia = () => Promise.resolve(false);
 
 describe('toAcpPrompt', () => {
   it('sends only the user input after the last assistant message', async () => {
@@ -18,7 +20,9 @@ describe('toAcpPrompt', () => {
       { role: 'user', content: [{ type: 'text', text: 'second question' }] },
     ];
 
-    await expect(toAcpPrompt(prompt, refuseStaging)).resolves.toEqual([{ type: 'text', text: 'second question' }]);
+    await expect(toAcpPrompt(prompt, refuseStaging, withoutMedia)).resolves.toEqual([
+      { type: 'text', text: 'second question' },
+    ]);
   });
 
   it('sends the whole first turn, without the system prompt', async () => {
@@ -27,7 +31,7 @@ describe('toAcpPrompt', () => {
       { role: 'user', content: [{ type: 'text', text: 'hello' }] },
     ];
 
-    await expect(toAcpPrompt(prompt, refuseStaging)).resolves.toEqual([{ type: 'text', text: 'hello' }]);
+    await expect(toAcpPrompt(prompt, refuseStaging, withoutMedia)).resolves.toEqual([{ type: 'text', text: 'hello' }]);
   });
 
   it('turns images into image blocks and text files into embedded resources', async () => {
@@ -46,7 +50,7 @@ describe('toAcpPrompt', () => {
       },
     ];
 
-    await expect(toAcpPrompt(prompt, refuseStaging)).resolves.toEqual([
+    await expect(toAcpPrompt(prompt, refuseStaging, withoutMedia)).resolves.toEqual([
       { type: 'text', text: 'look' },
       { type: 'image', mimeType: 'image/png', data: 'AQID' },
       { type: 'resource', resource: { uri: 'file:///notes.txt', mimeType: 'text/plain', text: 'hi' } },
@@ -66,7 +70,7 @@ describe('toAcpPrompt', () => {
     ]);
   });
 
-  it('writes other files with stageFile and links them, since agy ignores them embedded', async () => {
+  it('writes other files with stageFile and links them when agy does not take them embedded', async () => {
     const staged: StagedFile[] = [];
 
     const stageFile: StageFile = (file) => {
@@ -85,7 +89,7 @@ describe('toAcpPrompt', () => {
       },
     ];
 
-    await expect(toAcpPrompt(prompt, stageFile)).resolves.toEqual([
+    await expect(toAcpPrompt(prompt, stageFile, withoutMedia)).resolves.toEqual([
       {
         type: 'resource_link',
         uri: 'file:///tmp/opencode-antigravity-x/1-report.pdf',
@@ -103,6 +107,60 @@ describe('toAcpPrompt', () => {
       { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: 'report.pdf' },
       { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: undefined },
     ]);
+  });
+
+  it('embeds audio, video and PDF up to 20 MB when agy takes them, and links larger and other files', async () => {
+    const staged: StagedFile[] = [];
+
+    let asked = 0;
+
+    const stageFile: StageFile = (file) => {
+      staged.push(file);
+
+      return Promise.resolve(`/tmp/opencode-antigravity-x/${file.filename ?? 'file'}`);
+    };
+
+    const embedsMedia: EmbedsMedia = () => {
+      asked += 1;
+
+      return Promise.resolve(true);
+    };
+
+    const large = new Uint8Array(20_000_001);
+
+    const prompt: PromptMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'file', mediaType: 'application/pdf', filename: 'report.pdf', data: 'JVBERg==' },
+          { type: 'file', mediaType: 'video/mp4', data: new Uint8Array([1, 2, 3]) },
+          { type: 'file', mediaType: 'audio/wav', filename: 'note.wav', data: new Uint8Array([1, 2, 3]) },
+          { type: 'file', mediaType: 'application/pdf', filename: 'big.pdf', data: large },
+          { type: 'file', mediaType: 'application/zip', filename: 'code.zip', data: new Uint8Array([1]) },
+        ],
+      },
+    ];
+
+    await expect(toAcpPrompt(prompt, stageFile, embedsMedia)).resolves.toEqual([
+      { type: 'resource', resource: { uri: 'file:///report.pdf', mimeType: 'application/pdf', blob: 'JVBERg==' } },
+      { type: 'resource', resource: { uri: 'file:///attachment', mimeType: 'video/mp4', blob: 'AQID' } },
+      { type: 'audio', mimeType: 'audio/wav', data: 'AQID' },
+      {
+        type: 'resource_link',
+        uri: 'file:///tmp/opencode-antigravity-x/big.pdf',
+        name: 'big.pdf',
+        mimeType: 'application/pdf',
+      },
+      {
+        type: 'resource_link',
+        uri: 'file:///tmp/opencode-antigravity-x/code.zip',
+        name: 'code.zip',
+        mimeType: 'application/zip',
+      },
+    ]);
+
+    expect(staged.map((file) => file.filename)).toEqual(['big.pdf', 'code.zip']);
+    expect(asked).toBe(3);
   });
 
   it('leaves out the checkpoint OpenCode replays after a compaction, whole or split', async () => {
@@ -126,8 +184,8 @@ describe('toAcpPrompt', () => {
       },
     ];
 
-    await expect(toAcpPrompt(whole, refuseStaging)).resolves.toEqual([{ type: 'text', text: 'next question' }]);
-    await expect(toAcpPrompt(split, refuseStaging)).resolves.toEqual([{ type: 'text', text: 'next question' }]);
+    await expect(toAcpPrompt(whole, refuseStaging, withoutMedia)).resolves.toEqual([{ type: 'text', text: 'next question' }]);
+    await expect(toAcpPrompt(split, refuseStaging, withoutMedia)).resolves.toEqual([{ type: 'text', text: 'next question' }]);
   });
 
   it('returns nothing when the prompt ends with the assistant', async () => {
@@ -136,7 +194,7 @@ describe('toAcpPrompt', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
     ];
 
-    await expect(toAcpPrompt(prompt, refuseStaging)).resolves.toEqual([]);
+    await expect(toAcpPrompt(prompt, refuseStaging, withoutMedia)).resolves.toEqual([]);
   });
 });
 

@@ -166,8 +166,9 @@ export function toModelInfo(model: AgyModel, thoughtLevels: readonly string[]): 
     name: model.name,
     capabilities: {
       tools: true,
-      // agy reads PDFs through a `resource_link` (verified with agy 1.5.16); audio and video are not tested.
-      input: ['text', 'image', 'pdf'],
+      // agy 1.5.27 takes PDF, audio and video embedded (a PDF verified 2026-12-09); older versions read a PDF through a
+      // `resource_link` and get audio and video only as links.
+      input: ['text', 'image', 'pdf', 'audio', 'video'],
       output: ['text'],
     },
     variants: thoughtLevels.map((level) => ({ id: toVariantId(level) })),

@@ -45,6 +45,12 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 - Files in the prompt: text resources and images are read; a `resource` with a `blob` (a PDF) is ignored. A
   `resource_link` to a `file://` path is read with `agy`'s `read` tool, also outside the workspace and without a
   permission request.
+- 1.5.27 (2026-12-09): a PDF embedded as a `resource` with a `blob` reaches the model itself, with no tool call (it
+  read a code word printed in it; about 11k input tokens on `gemini-4-hydrogen`). Media over 20 MB is refused before
+  the turn with `-32602` (`media exceeds 20MB limit`), and so is an `audio` block whose `data` is not base64.
+- `session/fork` (1.5.27, 2026-12-09) works on a session already closed: the new session keeps the source's history,
+  its model and its `_meta.antigravity.systemPrompt.append` text. No session cursors were announced, so only whole
+  conversations fork.
 
 ### The process
 
@@ -163,6 +169,16 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   `opencode.json` (`OPENCODE_CONFIG_CONTENT` against the project's config was not checked). So a copy the user lists
   globally, with its options, wins over one a host hands OpenCode through `OPENCODE_CONFIG` or
   `OPENCODE_CONFIG_CONTENT`; one in the project config loses to one in `OPENCODE_CONFIG`.
+
+### End to end with OpenCode 2.5.0 and agy 1.5.27 (2026-12-09)
+
+- The built plugin, loaded by `opencode serve` with `"models": "all"`: `POST /api/rpc/antigravity/usage` with
+  `{"input": {}}` answered the quota as `{"output": …}` (the location's plugin loads on its first use, before that
+  `rpc.unavailable`). A turn on `antigravity/gemini-4-hydrogen` with a PDF attached as a `file:` URL read the PDF's
+  text with no tool call and listed `mcp_opencode_question`, `mcp_opencode_skill`, `mcp_opencode_subagent` and
+  `mcp_opencode_execute` as callable. `POST /api/session/{id}/fork` with `{}` (the whole session) reached the plugin as a
+  `session.forked` whose cut `forksWholeConversation` took as whole, and the fork's first turn named the PDF's text
+  without it.
 
 ### Testing against OpenCode
 

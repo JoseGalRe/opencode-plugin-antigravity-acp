@@ -77,6 +77,10 @@ afterAll(() => {
 type CompactionEvent =
   | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
   | { type: 'session.deleted'; data: { sessionID: string } }
+  | {
+      type: 'session.forked';
+      data: { sessionID: string; parentID: string; boundary: { type: 'before' | 'through'; messageID: string } };
+    }
   | { type: 'session.compaction.started'; data: { sessionID: string; reason: 'manual' | 'auto' } }
   | { type: 'session.compaction.ended'; data: { sessionID: string } }
   | { type: 'session.compaction.failed'; data: { sessionID: string } };
@@ -103,7 +107,10 @@ type Harness = {
   setSessionTitle: (title: string | undefined) => void;
   setFailSessionUpdate: (fail: boolean) => void;
   updatedTitles: Array<{ sessionID: string; title: string | undefined }>;
-  setSessionMessages: (messages: Array<{ type: string; text?: string }> | Error) => void;
+  setSessionMessages: (messages: Array<{ id?: string; type: string; text?: string }> | Error) => void;
+  callUsage: (input: unknown) => Promise<unknown>;
+  usageEvents: unknown[];
+  usageDisposals: () => number;
 };
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -138,8 +145,35 @@ function createHarness(
     failTransform?: boolean;
     failReload?: boolean;
     registered?: unknown[];
+    noRpc?: boolean;
   } = {},
 ): Harness {
+  const usageEvents: unknown[] = [];
+
+  let usageHandler: ((input: unknown, context: unknown) => Promise<unknown>) | undefined;
+  let usageDisposals = 0;
+
+  const rpc = {
+    register: (_definition: unknown, handlers: { usage: typeof usageHandler }) => {
+      usageHandler = handlers.usage;
+
+      return Promise.resolve({
+        dispose: () => {
+          usageDisposals += 1;
+
+          return Promise.resolve();
+        },
+        events: {
+          emit: (name: string, data: unknown) => {
+            usageEvents.push({ name, data });
+
+            return Promise.resolve();
+          },
+        },
+      });
+    },
+  };
+
   const storage = new Map<string, unknown>(Object.entries(overrides.initialStorage ?? {}));
   const addedProviders: unknown[] = [];
   const aisdkHooks: Harness['aisdkHooks'] = {};
@@ -149,7 +183,7 @@ function createHarness(
   let parentID: string | undefined;
   let sessionTitle: string | undefined;
   let failSessionUpdate = false;
-  let sessionMessages: Array<{ type: string; text?: string }> | Error = [];
+  let sessionMessages: Array<{ id?: string; type: string; text?: string }> | Error = [];
   let reloads = 0;
 
   const updatedTitles: Array<{ sessionID: string; title: string | undefined }> = [];
@@ -167,6 +201,7 @@ function createHarness(
       ...overrides.options,
     },
     location: { directory: DIRECTORY },
+    ...(overrides.noRpc ? {} : { rpc }),
     storage: {
       get: (key: string) =>
         overrides.failStorageGet ? Promise.reject(new Error('storage get failed')) : Promise.resolve(storage.get(key)),
@@ -316,6 +351,13 @@ function createHarness(
     setSessionMessages: (messages) => {
       sessionMessages = messages;
     },
+    callUsage: async (input) =>
+      usageHandler?.(input, {
+        signal: new AbortController().signal,
+        error: (type: string, message: string, data: unknown) => ({ type, message, data }),
+      }),
+    usageEvents,
+    usageDisposals: () => usageDisposals,
   };
 }
 
@@ -679,6 +721,124 @@ describe('setup', () => {
       ],
       scope: 'all',
     });
+  });
+
+  it('answers the quota through the antigravity RPC, reads it again after a turn, and removes it on cleanup', async () => {
+    const harness = createHarness();
+    const cleanup = await setup(harness.context);
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      headers: { [SESSION_HEADER]: 'ses_usage' },
+    });
+
+    await collect(turn?.stream ?? new ReadableStream());
+
+    await vi.waitFor(() => expect(harness.usageEvents).toHaveLength(1));
+
+    expect(harness.usageEvents[0]).toMatchObject({
+      name: 'updated',
+      data: { groups: [{ name: 'Gemini Models' }, { name: 'Claude and GPT models' }] },
+    });
+
+    expect(await harness.callUsage({})).toEqual((harness.usageEvents[0] as { data: unknown }).data);
+
+    await cleanup();
+
+    expect(harness.usageDisposals()).toBe(1);
+  });
+
+  it('continues the parent’s agy conversation in a fork that copied all of it, and starts anew otherwise', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    async function answer(sessionID: string, text: string): Promise<string> {
+      const turn = await languageModelOf(harness)?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
+        headers: { [SESSION_HEADER]: sessionID },
+      });
+
+      return textOf(turn ? await collect(turn.stream) : []);
+    }
+
+    await answer('ses_parent', 'hello');
+
+    const parentAgyId = (harness.storage.get('sessions') as Record<string, string>)['ses_parent'];
+
+    harness.setSessionMessages([
+      { id: 'm1', type: 'user', text: 'hello' },
+      { id: 'm2', type: 'assistant' },
+    ]);
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_whole', parentID: 'ses_parent', boundary: { type: 'through', messageID: 'm2' } },
+    });
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_part', parentID: 'ses_parent', boundary: { type: 'before', messageID: 'm2' } },
+    });
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_orphan', parentID: 'ses_never_ran', boundary: { type: 'through', messageID: 'm2' } },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(await answer('ses_whole', 'show-fork')).toBe(`forked from: ${parentAgyId}`);
+    expect(await answer('ses_part', 'show-fork')).toBe('forked from: none');
+    expect(await answer('ses_orphan', 'show-fork')).toBe('forked from: none');
+
+    // Later turns of the fork resume its own conversation.
+    expect(await answer('ses_whole', 'show-fork')).toBe(`forked from: ${parentAgyId}`);
+
+    harness.setSessionMessages(new Error('context failed'));
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_unread', parentID: 'ses_parent', boundary: { type: 'through', messageID: 'm2' } },
+    });
+
+    await vi.waitFor(() =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the forked session'), expect.any(Error)),
+    );
+
+    // A fork deleted before its first turn leaves nothing behind.
+    harness.setSessionMessages([{ id: 'm2', type: 'assistant' }]);
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_dropped', parentID: 'ses_parent', boundary: { type: 'through', messageID: 'm2' } },
+    });
+
+    harness.emitEvent({ type: 'session.deleted', data: { sessionID: 'ses_dropped' } });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(await answer('ses_dropped', 'show-fork')).toBe('forked from: none');
+  });
+
+  it('works without the RPC on an OpenCode that has none, logging why the quota is not offered', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const harness = createHarness({ noRpc: true });
+
+    cleanups.push(await setup(harness.context));
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      headers: { [SESSION_HEADER]: 'ses_no_rpc' },
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('hello');
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not register the antigravity usage RPC'),
+      expect.any(TypeError),
+    );
   });
 
   it('lists the models again when models changes to all after a catalog was saved under gemini', async () => {

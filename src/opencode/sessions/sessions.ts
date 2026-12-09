@@ -1,5 +1,7 @@
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
+import type { ForkBoundary, SessionMessageRef } from './sessions.types.ts';
+
 /**
  * Reads a saved OpenCode-to-ACP session mapping from plugin storage, ignoring malformed entries.
  *
@@ -42,6 +44,28 @@ export function rememberSession(sessions: Map<string, string>, sessionID: string
   trim(sessions);
 
   return previous !== agySessionId;
+}
+
+/**
+ * Whether a fork copied its parent's whole conversation: no user or assistant message of the parent comes after the
+ * cut. `agy` forks only whole conversations (agy 1.5.27 announces no cursors), so only such a fork can continue the
+ * parent's `agy` conversation; one cut earlier would bring back turns the user left out.
+ *
+ * @param messages The parent's messages in order, as `ctx.session.context` returns them.
+ * @param boundary Where OpenCode cut the copy.
+ *
+ * @returns `true` when the copy has every turn; `false` when turns were left out or the cut is not among `messages`.
+ */
+export function forksWholeConversation(messages: readonly SessionMessageRef[], boundary: ForkBoundary): boolean {
+  const index = messages.findIndex((message) => message.id === boundary.messageID);
+
+  if (index === -1) {
+    return false;
+  }
+
+  const left = messages.slice(boundary.type === 'through' ? index + 1 : index);
+
+  return !left.some((message) => message.type === 'user' || message.type === 'assistant');
 }
 
 function trim(sessions: Map<string, string>): void {

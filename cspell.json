@@ -19,5 +19,17 @@
     "sql",
     "typescript"
   ],
-  "words": ["agentclientprotocol", "aisdk", "Galdamez", "gitea", "josegalre", "opencode", "papita", "tsrs", "unstub", "xhigh"]
+  "words": [
+    "agentclientprotocol",
+    "aisdk",
+    "galdamez",
+    "gitea",
+    "josegalre",
+    "opencode",
+    "papita",
+    "tsrs",
+    "unforked",
+    "unstub",
+    "xhigh"
+  ]
 }

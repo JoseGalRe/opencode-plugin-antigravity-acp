@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 
 import { acquireAgyRuntime } from '../../agy/pool/pool.ts';
 import { DEFAULT_AGY_ARGS } from '../../agy/process/process.ts';
+import { readAgyUsage } from '../../agy/usage/usage.ts';
 import { createAttachments } from '../../opencode/attachments/attachments.ts';
 import { compactAgySession, createCompactionReasons } from '../../opencode/compaction/compaction.ts';
 import { toProviderId } from '../../opencode/ids/ids.ts';
@@ -16,14 +17,19 @@ import {
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
-import { parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
+import { forksWholeConversation, parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
 import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
+import { registerUsage } from '../../opencode/usage/usage.ts';
+import { USAGE_TIMEOUT } from '../../opencode/usage/usage.types.ts';
 import { readOptions } from '../options/options.ts';
 
 import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgyUsage } from '../../agy/usage/usage.types.ts';
 import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog, SavedCatalog } from '../../opencode/models/models.types.ts';
+import type { ForkBoundary } from '../../opencode/sessions/sessions.types.ts';
+import type { UsageRegistration } from '../../opencode/usage/usage.types.ts';
 import type { SessionMessages } from './setup.types.ts';
 import type { Model, Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
@@ -102,6 +108,12 @@ const EXECUTION_EVENTS = ['session.execution.interrupted', 'session.execution.fa
 const DELETION_EVENTS = ['session.deleted'] as const;
 
 /**
+ * The event that says an OpenCode session was forked: when it copied a whole `antigravity` conversation, its first
+ * turn forks the parent's ACP session instead of starting a new one.
+ */
+const FORK_EVENTS = ['session.forked'] as const;
+
+/**
  * Scopes every hook to the `antigravity` provider: other providers' requests never reach them.
  */
 const HOOK_OPTIONS = {
@@ -148,6 +160,13 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   const { runtime } = lease;
 
+  // Registered once the provider is; until then, and when it fails, turns end without reading the quota.
+  let usage: UsageRegistration | undefined;
+
+  function readUsage(): Promise<AgyUsage> {
+    return readAgyUsage({ command: options.command, timeout: USAGE_TIMEOUT });
+  }
+
   const requestPermission: RequestPermission = async (request, sessionID) => {
     // A call to the bridge only hands the tool to OpenCode, which applies its own rules when it runs it.
     if (isBridgedToolName(request.toolCall.name, runtime.offered(sessionID))) {
@@ -184,6 +203,9 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const knownAgyTitles = new Map<string, string>();
   const syncedTitles = new Set<string>();
 
+  // Forked OpenCode sessions whose first turn forks their parent's ACP session, by OpenCode session.
+  const pendingForks = new Map<string, string>();
+
   // Session mapping saves apply one at a time, so an older write never overwrites a newer one.
   let savingSessions = Promise.resolve();
 
@@ -191,7 +213,14 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     return savedSessions.get(sessionID);
   }
 
+  function forkSource(sessionID: string): string | undefined {
+    return pendingForks.get(sessionID);
+  }
+
   function learnSessionId(sessionID: string, agySessionId: string): void {
+    // Opened, forked or not: from now on the session resumes its own conversation.
+    pendingForks.delete(sessionID);
+
     if (rememberSession(savedSessions, sessionID, agySessionId)) {
       saveSessions();
     }
@@ -226,8 +255,9 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         stageFile: attachments.write,
         onContextWindow: learnContextWindow,
         savedSessionId,
+        forkSource,
         onSessionId: learnSessionId,
-        onTurnEnd: readAgyTitle,
+        onTurnEnd: endTurn,
       });
       languageModels.set(modelId, model);
     }
@@ -359,6 +389,13 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     void syncTitle(sessionID, title);
   }
 
+  function endTurn(sessionID: string, session: AgySession): void {
+    readAgyTitle(sessionID, session);
+
+    // The turn spent quota: read it again for whoever shows it, unless a read is recent.
+    void usage?.afterTurn();
+  }
+
   function readAgyTitle(sessionID: string, session: AgySession): void {
     if (syncedTitles.has(sessionID) || !provisionalTitles.has(sessionID)) {
       return;
@@ -439,7 +476,27 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     };
   }
 
+  async function learnFork(sessionID: string, parentID: string, boundary: ForkBoundary): Promise<void> {
+    const parentAgyId = savedSessionId(parentID);
+
+    // A parent that never ran on Antigravity has no conversation to continue.
+    if (!parentAgyId) {
+      return;
+    }
+
+    try {
+      const messages = await context.session.context({ sessionID: parentID });
+
+      if (forksWholeConversation(messages, boundary)) {
+        pendingForks.set(sessionID, parentAgyId);
+      }
+    } catch (error: unknown) {
+      log('could not read the forked session; it starts a new agy conversation', error);
+    }
+  }
+
   async function forgetSession(sessionID: string): Promise<void> {
+    pendingForks.delete(sessionID);
     provisionalTitles.delete(sessionID);
     knownAgyTitles.delete(sessionID);
     syncedTitles.delete(sessionID);
@@ -457,7 +514,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const watchEvents = async () => {
     try {
       const events = context.event.subscribe({
-        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS],
+        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS, ...FORK_EVENTS],
         signal: stopEvents.signal,
       });
 
@@ -468,6 +525,8 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
           compactionReasons.finished(event.data.sessionID);
         } else if (event.type === 'session.deleted') {
           void forgetSession(event.data.sessionID);
+        } else if (event.type === 'session.forked') {
+          void learnFork(event.data.sessionID, event.data.parentID, event.data.boundary);
         } else {
           runtime.turns.interrupt(event.data.sessionID);
         }
@@ -518,6 +577,17 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     throw error;
   }
 
+  // Showing the quota is optional: without the RPC (an older OpenCode) the provider works as before.
+  try {
+    usage = await registerUsage(context.rpc, {
+      read: readUsage,
+      now: Date.now,
+      log,
+    });
+  } catch (error: unknown) {
+    log('could not register the antigravity usage RPC', error);
+  }
+
   if (!saved) {
     // Nothing saved: `agy` must start now to list its models. A request made right after start would find no model,
     // so wait, within reason; the read carries on in the background and registers them when it ends.
@@ -535,7 +605,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
     stopEvents.abort();
 
-    await Promise.all([lease.release(), attachments.dispose()]);
+    await Promise.all([lease.release(), attachments.dispose(), usage?.dispose()]);
   };
 }
 

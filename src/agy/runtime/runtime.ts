@@ -15,6 +15,7 @@ import type {
   AgyRuntime,
   AgyRuntimeOptions,
   AgySession,
+  OpenedAcpSession,
   RequestPermission,
   SessionActivity,
   SessionOwner,
@@ -453,6 +454,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     requestPermission: RequestPermission,
     resumeId: string | undefined,
     tools: readonly BridgeTool[],
+    forkFrom: string | undefined,
     isCurrent: () => boolean,
   ): Promise<AgySession> {
     return busy(sessionID, async () => {
@@ -473,29 +475,40 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         ...(append === undefined ? {} : { _meta: { antigravity: { systemPrompt: { append } } } }),
       };
 
-      let id: string;
-      let configOptions: readonly SessionConfigOption[] | null | undefined;
+      const startNew = async (): Promise<OpenedAcpSession> => {
+        const opened = await client.newSession({ cwd, ...created });
+
+        return { id: opened.sessionId, configOptions: opened.configOptions };
+      };
+
+      let started: OpenedAcpSession;
 
       if (savedId) {
         try {
           const resumed = await client.resumeSession({ sessionId: savedId, cwd, mcpServers });
 
-          id = savedId;
-          configOptions = resumed.configOptions;
+          started = { id: savedId, configOptions: resumed.configOptions };
         } catch (error: unknown) {
           options.log('could not resume agy session; starting a new one', error);
 
-          const opened = await client.newSession({ cwd, ...created });
+          started = await startNew();
+        }
+      } else if (forkFrom !== undefined && forksSessions(client.agent)) {
+        // The fork keeps the source's history and appended system prompt text, so nothing is appended again.
+        try {
+          const forked = await client.forkSession({ sessionId: forkFrom, cwd, mcpServers });
 
-          id = opened.sessionId;
-          configOptions = opened.configOptions;
+          started = { id: forked.sessionId, configOptions: forked.configOptions };
+        } catch (error: unknown) {
+          options.log('could not fork agy session; starting a new one', error);
+
+          started = await startNew();
         }
       } else {
-        const opened = await client.newSession({ cwd, ...created });
-
-        id = opened.sessionId;
-        configOptions = opened.configOptions;
+        started = await startNew();
       }
+
+      const { id, configOptions } = started;
 
       if (isCurrent()) {
         knownSessions.set(sessionID, id);
@@ -525,6 +538,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   }
 
   return {
+    embedsMedia: () =>
+      track(async () => {
+        const { client } = await connect();
+
+        return client.agent.agentCapabilities?.promptCapabilities?.audio === true;
+      }),
     catalog: () => {
       catalog ??= readAgyCatalog().catch((error: unknown) => {
         catalog = undefined;
@@ -548,7 +567,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         titleListeners.delete(listener);
       };
     },
-    session: (sessionID, cwd, requestPermission, resumeId, tools = [], registry) => {
+    session: (sessionID, cwd, requestPermission, resumeId, tools = [], registry, forkFrom) => {
       bridge?.setTools(sessionID, tools);
 
       if (registry) {
@@ -569,7 +588,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
         const isCurrent = () => sessions.get(sessionID) === opened;
 
-        opened = open(sessionID, cwd, requestPermission, resumeId, tools, isCurrent);
+        opened = open(sessionID, cwd, requestPermission, resumeId, tools, forkFrom, isCurrent);
 
         session = opened;
         sessions.set(sessionID, opened);
@@ -626,6 +645,14 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
  */
 function appendsSystemPrompt(agent: InitializeResponse): boolean {
   return fieldOf(fieldOf(fieldOf(agent.agentCapabilities?._meta, 'antigravity'), 'systemPrompt'), 'append') === true;
+}
+
+/**
+ * Whether `agy` forks sessions with `session/fork`: it says so in `initialize` (`sessionCapabilities.fork`,
+ * agy 1.5.23).
+ */
+function forksSessions(agent: InitializeResponse): boolean {
+  return fieldOf(fieldOf(agent.agentCapabilities, 'sessionCapabilities'), 'fork') !== undefined;
 }
 
 function fieldOf(value: unknown, key: string): unknown {

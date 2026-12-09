@@ -3,8 +3,10 @@
 // A prompt containing "permission" asks for permission first and reports the outcome ("bridged-permission" asks it
 // for `mcp_opencode_skill`, or `mcp_opencode_db_query` when the prompt also says `db_query`); a leading `/compact`
 // compacts. Right after `session/new` it announces its slash commands, as agy does. It reports the arguments it was
-// started with in `initialize`, and the options set on a session in its answer. Like agy 1.5.20 it advertises
-// `_meta.antigravity.systemPrompt.append` (not with `FAKE_AGY_NO_APPEND=1`); a prompt containing `show-append` answers
+// started with in `initialize`, and the options set on a session in its answer. Like agy 1.5.27 it advertises
+// `promptCapabilities.audio`, `sessionCapabilities.fork` and `_meta.antigravity.systemPrompt.append` (none of them
+// with `FAKE_AGY_NO_APPEND=1`); `session/fork` copies a session's options and appends, and a prompt containing
+// `show-fork` answers with the session it was forked from (`forked from: none`); a prompt containing `show-append` answers
 // with every append `session/new` and `session/resume` carried for the session in this process (`append: none`), and
 // one containing `show-tools` with what its MCP servers listed (`tools: mcp_<server>_<tool>: <description> || …`).
 //
@@ -18,11 +20,15 @@
 // `mcp_config.json`: the `opencode` entry's command and script with the bridge flag, none of its socket, session or
 // token, and this process's environment.
 // `session/cancel` during a call cancels it and ends the turn.
+//
+// Started as `usage --json` it prints the account's quota like agy 1.5.27 and exits instead. `FAKE_AGY_USAGE` changes
+// the answer: `api-key` answers as agy does with a Gemini API key (status `ERROR`, exit code 2), `fail` writes an error
+// to stderr and exits 1, `text` prints something that is not JSON, `empty` prints nothing.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 
-import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable';
 
 import type {
   McpServer,
@@ -30,7 +36,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
   SessionUpdate,
-} from '@agentclientprotocol/sdk';
+} from '@agentclientprotocol/sdk/unstable';
 import type { ChildProcess } from 'node:child_process';
 
 type AcpClient = {
@@ -47,6 +53,66 @@ type McpClient = {
   child: ChildProcess;
 };
 
+if (process.argv[2] === 'usage') {
+  const mode = process.env.FAKE_AGY_USAGE;
+
+  const quota = {
+    conversation_id: '',
+    status: 'SUCCESS',
+    response: 'Gemini Models\tWeekly Limit Remaining\t54%\t2026-12-13T19:03:43Z\n',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            description: 'Models within this group: Gemini 4 Neon, Gemini 4 Carbon',
+            buckets: [
+              {
+                id: 'gemini-weekly',
+                name: 'Weekly Limit Remaining',
+                description: 'You have used some of your weekly limit.',
+                window: 'weekly',
+                remaining_fraction: 0.54,
+                reset_time: '2026-12-13T19:03:43Z',
+              },
+              { id: 'gemini-5h', name: 'Five Hour Limit Remaining', window: '5h', remaining_fraction: 1 },
+              { id: 'broken', name: 'Broken', window: '5h', remaining_fraction: 2 },
+            ],
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [{ id: '3p-weekly', name: 'Weekly', window: 'weekly', remaining_fraction: 1, reset_time: '' }],
+          },
+          { name: 'Broken group' },
+        ],
+      },
+    },
+  };
+
+  if (mode === 'fail') {
+    process.stderr.write('\nnot signed in: run agy to sign in\n');
+    process.exitCode = 1;
+  } else if (mode === 'api-key') {
+    process.stdout.write(
+      JSON.stringify({ status: 'ERROR', response: 'Quota is not available with a Gemini API key; see AI Studio.' }),
+    );
+    process.exitCode = 2;
+  } else if (mode === 'empty') {
+    process.exitCode = 0;
+  } else if (mode === 'text') {
+    process.stdout.write('Gemini Models 54%\n');
+  } else {
+    process.stdout.write(JSON.stringify(quota));
+  }
+
+  await new Promise<void>((resolve) => {
+    process.stdout.end(resolve);
+  });
+
+  process.exit();
+}
+
 const input = Readable.toWeb(process.stdin) as ReadableStream<Uint8Array>;
 const output = Writable.toWeb(process.stdout) as WritableStream<Uint8Array>;
 const options = new Map<string, Map<string, string>>();
@@ -54,6 +120,7 @@ const sessionInfo = new Map<string, { cwd: string; title?: string }>();
 
 const mcp = new Map<string, McpClient[]>();
 const appends = new Map<string, string[]>();
+const forks = new Map<string, string>();
 const prompts = new Map<string, AbortController>();
 
 let sessions = 0;
@@ -176,10 +243,16 @@ function configOptions() {
 agent()
   .onRequest('initialize', () => ({
     protocolVersion: PROTOCOL_VERSION,
-    // Like agy 1.5.20, unless the test turns it off.
+    // Like agy 1.5.27, unless the test turns it off: then like an agy older than 1.5.20.
     ...(process.env['FAKE_AGY_NO_APPEND'] === '1'
       ? {}
-      : { agentCapabilities: { _meta: { antigravity: { tier: true, systemPrompt: { append: true } } } } }),
+      : {
+          agentCapabilities: {
+            promptCapabilities: { image: true, audio: true, embeddedContext: true },
+            sessionCapabilities: { fork: {} },
+            _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+          },
+        }),
     agentInfo: { name: 'Fake ACP Server', version: '0.0.0' },
     _meta: { args: process.argv.slice(2), cwd: process.cwd() },
   }))
@@ -255,6 +328,26 @@ agent()
       configOptions: configOptions(),
     };
   })
+  .onRequest('session/fork', ({ params }) => {
+    if (!params.sessionId.startsWith('fake-session-')) {
+      throw new Error(`Failed to read session ${params.sessionId}`);
+    }
+
+    sessions += 1;
+
+    const sessionId = `fake-session-${process.pid}-${sessions}`;
+
+    forks.set(sessionId, params.sessionId);
+    options.set(sessionId, new Map(options.get(params.sessionId) ?? [['model', 'gemini-4-neon']]));
+    appends.set(sessionId, [...(appends.get(params.sessionId) ?? [])]);
+    sessionInfo.set(sessionId, { cwd: params.cwd });
+    startServers(sessionId, params.mcpServers ?? []);
+
+    return {
+      sessionId,
+      configOptions: configOptions(),
+    };
+  })
   .onRequest('session/close', ({ params }) => {
     stopServers(params.sessionId);
     options.delete(params.sessionId);
@@ -273,6 +366,16 @@ agent()
     const selected = Object.fromEntries(options.get(sessionId) ?? []);
 
     const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: value });
+
+    // The session this one was forked from in this process, if any.
+    if (text.includes('show-fork')) {
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: `forked from: ${forks.get(sessionId) ?? 'none'}` },
+      });
+
+      return { stopReason: 'end_turn' };
+    }
 
     // What this process was asked to append to the session's system prompt, every copy (`session/resume` adds one).
     if (text.includes('show-append')) {

@@ -357,6 +357,7 @@ describe('createLanguageModel', () => {
     let promptSignal: AbortSignal | undefined;
 
     const failingRuntime: AgyRuntime = {
+      embedsMedia: () => Promise.resolve(false),
       catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},
@@ -380,6 +381,7 @@ describe('createLanguageModel', () => {
     await expect(collect(failed.stream)).resolves.toContainEqual({ type: 'error', error: new Error('boom') });
 
     const cancellingRuntime: AgyRuntime = {
+      embedsMedia: () => Promise.resolve(false),
       catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},
@@ -597,6 +599,7 @@ describe('the tools bridge', () => {
 
   it('rejects the model call when the session cannot be configured, with the tools bridge on or off', async () => {
     const failing: AgyRuntime = {
+      embedsMedia: () => Promise.resolve(false),
       catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},

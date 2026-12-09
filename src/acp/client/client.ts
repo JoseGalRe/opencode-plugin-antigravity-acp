@@ -124,6 +124,7 @@ export async function connectAgyClient(stream: Stream, handlers: AgyClientHandle
     newSession: (request) => agent.request('session/new', request),
     loadSession: (request) => agent.request('session/load', request),
     resumeSession: (request) => agent.request('session/resume', request),
+    forkSession: (request) => agent.request('session/fork', request),
     listSessions: (request) => agent.request('session/list', request),
     closeSession: async (request) => {
       await agent.request('session/close', request);

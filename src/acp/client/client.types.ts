@@ -23,6 +23,7 @@ import type {
   SetSessionConfigOptionResponse,
   WriteTextFileRequest,
 } from '@agentclientprotocol/sdk';
+import type { ForkSessionRequest, ForkSessionResponse } from '@agentclientprotocol/sdk/unstable';
 
 /**
  * Who this client is, sent as is in `initialize`. It names this plugin and never
@@ -176,6 +177,20 @@ export type AgyClient = {
    * ```
    */
   readonly resumeSession: (request: ResumeSessionRequest) => Promise<ResumeSessionResponse>;
+  /**
+   * Sends `session/fork`: starts a new session with a copy of a saved session's whole history, ready for prompts
+   * without replaying it (agy 1.5.23). The source session may be closed.
+   *
+   * @param request The `sessionId` to fork, the new session's `cwd` and `mcpServers`.
+   *
+   * @returns The new session's ID, modes and config options.
+   *
+   * @example
+   * ```ts
+   * const { sessionId } = await acp.forkSession({ sessionId: parentId, cwd: '/repo', mcpServers: [] });
+   * ```
+   */
+  readonly forkSession: (request: ForkSessionRequest) => Promise<ForkSessionResponse>;
   /**
    * Sends `session/list`: lists saved sessions on the server, optionally filtered by `cwd`.
    *
