@@ -70,8 +70,9 @@ export function forksWholeConversation(messages: readonly SessionMessageRef[], b
 }
 
 /**
- * The audio and video files of a session's last user message, as OpenCode stored them inline: the ones OpenCode
- * refuses to hand to an `antigravity` model. A file without a name, or kept outside the message, is left out.
+ * The audio and video files of a session's last user message, as OpenCode stored them: the ones OpenCode refuses to
+ * hand to an `antigravity` model. OpenCode keeps a file's bytes with the message whether it came inline or from a
+ * `file://` path, so both count. A file without a name or without bytes is left out.
  *
  * @param messages The session's messages, oldest first, as `ctx.session.context` returns them.
  *
@@ -84,7 +85,7 @@ export function heldFilesOf(messages: readonly StoredMessage[]): HeldFile[] {
   for (const file of last?.files ?? []) {
     const kind = file.mime.split('/', 1)[0];
 
-    if ((kind === 'audio' || kind === 'video') && file.source.type === 'inline' && file.name && file.data) {
+    if ((kind === 'audio' || kind === 'video') && file.name && file.data) {
       held.push({ filename: file.name, mediaType: file.mime, data: file.data });
     }
   }

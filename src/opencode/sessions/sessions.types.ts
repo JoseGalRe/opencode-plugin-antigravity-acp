@@ -36,7 +36,7 @@ export type SessionMessageRef = {
  */
 export type StoredFile = {
   /**
-   * The file's bytes in base64 for an inline file; for one kept elsewhere, not the bytes.
+   * The file's bytes in base64. OpenCode stores them for a `uri` file too, read from its path when it was sent.
    */
   readonly data: string;
   /**
@@ -48,7 +48,8 @@ export type StoredFile = {
    */
   readonly name?: string | undefined;
   /**
-   * Where its bytes are: `inline` in `data`, or `uri` for a file the server keeps.
+   * Where the file came from: `inline` in the prompt, or `uri` for a `file://` path OpenCode read; `data` holds its
+   * bytes either way.
    */
   readonly source: {
     /**

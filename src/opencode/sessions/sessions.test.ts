@@ -56,7 +56,7 @@ describe('forksWholeConversation', () => {
 });
 
 describe('heldFilesOf', () => {
-  it('takes the named inline audio and video of the last user message', () => {
+  it('takes the named audio and video of the last user message, inline or read from a path', () => {
     const inline = { type: 'inline' };
 
     const messages = [
@@ -70,7 +70,7 @@ describe('heldFilesOf', () => {
           { data: 'AQID', mime: 'image/png', name: 'shot.png', source: inline },
           { data: 'AQID', mime: 'audio/mpeg', source: inline },
           { data: '', mime: 'video/webm', name: 'empty.webm', source: inline },
-          { data: 'AQID', mime: 'video/mp4', name: 'far.mp4', source: { type: 'uri' } },
+          { data: 'BwgJ', mime: 'video/mp4', name: 'far.mp4', source: { type: 'uri' } },
         ],
       },
       { type: 'idle' },
@@ -79,6 +79,7 @@ describe('heldFilesOf', () => {
     expect(heldFilesOf(messages)).toEqual([
       { filename: 'note.wav', mediaType: 'audio/wav', data: 'AQID' },
       { filename: 'clip.mp4', mediaType: 'video/mp4', data: 'BAUG' },
+      { filename: 'far.mp4', mediaType: 'video/mp4', data: 'BwgJ' },
     ]);
 
     expect(heldFilesOf([{ type: 'user' }])).toEqual([]);

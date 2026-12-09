@@ -134,6 +134,10 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   `source.type` `inline`). Sending it to `agy` in place of the refusal worked end to end with `opencode run
   --standalone` (2026-12-09, `gemini-4-neon`): a WAV was heard (it counted 6 of 5 beeps, as it did straight over ACP)
   and an MP4 was read (its code word and what moved, with no tool call).
+- A file attached by path (`@/path/clip.mp4`, `source.type` `uri`) is stored with its bytes too: OpenCode reads the
+  `file://` path when the message is sent and keeps the base64 in `data` (`Prompt.FileAttachment.data` is always
+  base64). Verified 2026-12-09 with OpenChamber's dev web build on the bundled OpenCode 2.4.6: a 14.3 MB MP4 sent
+  through `@` reached `gemini-4-neon` in place of the refusal and it read the code word on screen.
 - `opencode run` without `--standalone` talks to the background `opencode serve --service`, which keeps the plugin
   file it first imported until it restarts: test a new build with `--standalone`.
 - Models registered after setup (`ctx.provider.reload()`) may come too late for a request made right at start:
