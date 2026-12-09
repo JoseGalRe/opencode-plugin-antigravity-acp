@@ -129,6 +129,13 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   `antigravity` models never get them: `opencode run -f beeps.wav` and `-f clip.mp4` reached the model as
   `ERROR: Cannot read "<name>" (this model does not support audio input). Inform the user.` A PDF passes.
   OpenChamber (2.9) sends audio and video as a note with the saved file's path for every model, for the same reason.
+- The refusal reaches `doStream` as a text part of its own, and OpenCode still stores the file inline with the user
+  message: `ctx.session.context` returns it in the user message's `files` (`data` in base64, `mime`, `name`,
+  `source.type` `inline`). Sending it to `agy` in place of the refusal worked end to end with `opencode run
+  --standalone` (2026-12-09, `gemini-4-neon`): a WAV was heard (it counted 6 of 5 beeps, as it did straight over ACP)
+  and an MP4 was read (its code word and what moved, with no tool call).
+- `opencode run` without `--standalone` talks to the background `opencode serve --service`, which keeps the plugin
+  file it first imported until it restarts: test a new build with `--standalone`.
 - Models registered after setup (`ctx.provider.reload()`) may come too late for a request made right at start:
   setup waits for the first discovery when no catalog is saved. With a saved catalog setup starts nothing.
 

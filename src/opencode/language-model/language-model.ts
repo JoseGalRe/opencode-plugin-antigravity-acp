@@ -6,6 +6,7 @@ import { bridgeableTools, toolResultsOf } from '../tools/tools.ts';
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 
 import type { CallOptions, LanguageModel, StreamResult } from '../ai-sdk/ai-sdk.types.ts';
+import type { HeldFiles } from '../prompt/prompt.types.ts';
 import type { RunTurn } from '../turn-runner/turn-runner.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
 import type { SessionUpdate } from '@agentclientprotocol/sdk';
@@ -35,7 +36,10 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       throw new Error(`Antigravity needs the OpenCode session; the ${SESSION_HEADER} header is missing`);
     }
 
-    const prompt = await toAcpPrompt(options.prompt, context.stageFile, context.runtime.embedsMedia);
+    // The audio and video OpenCode refused for this model, read back from the user's message it stored.
+    const heldFilesOfTurn: HeldFiles = () => context.heldFiles?.(sessionID) ?? Promise.resolve([]);
+
+    const prompt = await toAcpPrompt(options.prompt, context.stageFile, context.runtime.embedsMedia, heldFilesOfTurn);
 
     if (prompt.length === 0) {
       // No new user input: the model call that brings back the results of the tools a parked turn asked for.

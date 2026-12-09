@@ -1,6 +1,8 @@
+// cspell: words AQID BAUG
+
 import { describe, expect, it } from 'vite-plus/test';
 
-import { forksWholeConversation, parseSessionMapping, rememberSession } from './sessions.ts';
+import { forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from './sessions.ts';
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 describe('session mapping', () => {
@@ -50,5 +52,36 @@ describe('forksWholeConversation', () => {
     expect(forksWholeConversation(messages, { type: 'through', messageID: 'm2' })).toBe(false);
     expect(forksWholeConversation(messages, { type: 'before', messageID: 'm4' })).toBe(false);
     expect(forksWholeConversation(messages, { type: 'through', messageID: 'gone' })).toBe(false);
+  });
+});
+
+describe('heldFilesOf', () => {
+  it('takes the named inline audio and video of the last user message', () => {
+    const inline = { type: 'inline' };
+
+    const messages = [
+      { type: 'user', files: [{ data: 'T0xE', mime: 'audio/wav', name: 'old.wav', source: inline }] },
+      { type: 'assistant' },
+      {
+        type: 'user',
+        files: [
+          { data: 'AQID', mime: 'audio/wav', name: 'note.wav', source: inline },
+          { data: 'BAUG', mime: 'video/mp4', name: 'clip.mp4', source: inline },
+          { data: 'AQID', mime: 'image/png', name: 'shot.png', source: inline },
+          { data: 'AQID', mime: 'audio/mpeg', source: inline },
+          { data: '', mime: 'video/webm', name: 'empty.webm', source: inline },
+          { data: 'AQID', mime: 'video/mp4', name: 'far.mp4', source: { type: 'uri' } },
+        ],
+      },
+      { type: 'idle' },
+    ];
+
+    expect(heldFilesOf(messages)).toEqual([
+      { filename: 'note.wav', mediaType: 'audio/wav', data: 'AQID' },
+      { filename: 'clip.mp4', mediaType: 'video/mp4', data: 'BAUG' },
+    ]);
+
+    expect(heldFilesOf([{ type: 'user' }])).toEqual([]);
+    expect(heldFilesOf([{ type: 'assistant' }])).toEqual([]);
   });
 });

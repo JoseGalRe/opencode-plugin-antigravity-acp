@@ -56,3 +56,36 @@ export type StageFile = (file: StagedFile) => Promise<string>;
  * ```
  */
 export type EmbedsMedia = () => Promise<boolean>;
+
+/**
+ * An audio or video file of the user's message as OpenCode stored it, which OpenCode itself does not hand to the
+ * model: OpenCode 2.5.0 gives audio and video only to Gemini's own APIs (`generate-content`, `interactions`) and puts
+ * its refusal in their place for an `ai-sdk` model such as an `antigravity` one.
+ */
+export type HeldFile = {
+  /**
+   * The file's name, as OpenCode's refusal quotes it (`clip.mp4`).
+   */
+  readonly filename: string;
+  /**
+   * Its media type (`video/mp4`, `audio/wav`).
+   */
+  readonly mediaType: string;
+  /**
+   * Its bytes, in base64, as OpenCode stores an inline file.
+   */
+  readonly data: string;
+};
+
+/**
+ * Reads the audio and video files of the user's message being answered, as OpenCode stored them. Called at most once
+ * per prompt, and only when OpenCode refused one of them.
+ *
+ * @returns Resolves to the files, or none when they cannot be read; it does not reject.
+ *
+ * @example
+ * ```ts
+ * const heldFiles: HeldFiles = () => context.heldFiles?.(sessionID) ?? Promise.resolve([]);
+ * ```
+ */
+export type HeldFiles = () => Promise<readonly HeldFile[]>;

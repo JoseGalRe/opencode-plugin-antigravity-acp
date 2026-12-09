@@ -99,8 +99,10 @@ Every option is optional.
 - **Attachments.** Text files and images go in the prompt, and so do PDFs up to 20 MB with `agy` 1.5.27 or later,
   which its model reads itself. Larger files, other kinds, and PDFs with an older `agy` are written to a private
   temporary directory, removed when OpenCode closes, and `agy` reads them with its own `read` tool. Audio and video
-  do not reach `agy` yet: OpenCode 2.5.0 hands them only to models on Google's own APIs and tells any other model it
-  "does not support audio input". The plugin already sends them up to 20 MB for when OpenCode lets them through.
+  up to 20 MB go in the prompt too: OpenCode 2.5.0 hands them only to models on Google's own APIs and sends any other
+  model "does not support audio input" in their place, so the plugin reads the file back from your message as
+  OpenCode stored it and sends that to `agy`. In OpenChamber this does not work yet: it replaces audio and video with
+  a note naming the saved file before OpenCode sees them, and `agy` cannot open them from there.
 - **Forks keep the conversation.** Forking a whole `antigravity` session in OpenCode continues `agy`'s conversation in
   the fork (`agy` 1.5.23 or later). A fork cut at an earlier message starts a new `agy` conversation: `agy` can only
   fork whole conversations.

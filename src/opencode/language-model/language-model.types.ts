@@ -1,6 +1,6 @@
 import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { ModelScope } from '../models/models.types.ts';
-import type { StageFile } from '../prompt/prompt.types.ts';
+import type { HeldFile, StageFile } from '../prompt/prompt.types.ts';
 import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
 
 /**
@@ -104,6 +104,21 @@ export type LanguageModelContext = {
    * ```
    */
   readonly forkSource?: (sessionID: string) => string | undefined;
+  /**
+   * Reads the audio and video files of the user's message being answered, as OpenCode stored them: OpenCode 2.5.0 does
+   * not hand them to an `antigravity` model and sends its refusal instead. Called at most once per turn, and only when
+   * the prompt carries such a refusal. When omitted, the refusal goes to `agy` as text.
+   *
+   * @param sessionID The OpenCode session ID.
+   *
+   * @returns Resolves to the files, or none when they cannot be read; it must not reject.
+   *
+   * @example
+   * ```ts
+   * heldFiles: (sessionID) => readHeldFiles(context.session, sessionID),
+   * ```
+   */
+  readonly heldFiles?: (sessionID: string) => Promise<readonly HeldFile[]>;
   /**
    * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
    *

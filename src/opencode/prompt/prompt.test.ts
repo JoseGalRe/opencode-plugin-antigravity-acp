@@ -5,11 +5,15 @@ import { describe, expect, it } from 'vite-plus/test';
 import { backgroundCommand, toAcpPrompt } from './prompt.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
-import type { EmbedsMedia, StagedFile, StageFile } from './prompt.types.ts';
+import type { EmbedsMedia, HeldFile, StagedFile, StageFile } from './prompt.types.ts';
 
 const refuseStaging: StageFile = () => Promise.reject(new Error('nothing should be staged'));
 
 const withoutMedia: EmbedsMedia = () => Promise.resolve(false);
+
+function refusal(name: string, kind: string): string {
+  return `ERROR: Cannot read "${name}" (this model does not support ${kind} input). Inform the user.`;
+}
 
 describe('toAcpPrompt', () => {
   it('sends only the user input after the last assistant message', async () => {
@@ -107,6 +111,53 @@ describe('toAcpPrompt', () => {
       { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: 'report.pdf' },
       { data: Buffer.from('%PDF'), mediaType: 'application/pdf', filename: undefined },
     ]);
+  });
+
+  it('sends the audio and video OpenCode refused in place of its refusal, read back from the stored message once', async () => {
+    const held: HeldFile[] = [
+      { filename: 'clip.mp4', mediaType: 'video/mp4', data: 'AQID' },
+      { filename: 'note.wav', mediaType: 'audio/wav', data: 'AAAA' },
+      { filename: 'note.wav', mediaType: 'audio/wav', data: 'BBBB' },
+    ];
+
+    let reads = 0;
+
+    const heldFiles = () => {
+      reads += 1;
+
+      return Promise.resolve(held);
+    };
+
+    const prompt: PromptMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'what is in them?' },
+          { type: 'text', text: refusal('clip.mp4', 'video') },
+          { type: 'text', text: refusal('note.wav', 'audio') },
+          { type: 'text', text: refusal('note.wav', 'audio') },
+          { type: 'text', text: refusal('gone.wav', 'audio') },
+          { type: 'text', text: refusal('clip.mp4', 'audio') },
+        ],
+      },
+    ];
+
+    await expect(toAcpPrompt(prompt, refuseStaging, () => Promise.resolve(true), heldFiles)).resolves.toEqual([
+      { type: 'text', text: 'what is in them?' },
+      { type: 'resource', resource: { uri: 'file:///clip.mp4', mimeType: 'video/mp4', blob: 'AQID' } },
+      { type: 'audio', mimeType: 'audio/wav', data: 'AAAA' },
+      { type: 'audio', mimeType: 'audio/wav', data: 'BBBB' },
+      { type: 'text', text: refusal('gone.wav', 'audio') },
+      { type: 'text', text: refusal('clip.mp4', 'audio') },
+    ]);
+
+    expect(reads).toBe(1);
+
+    // Without a way to read them back, the refusal reaches agy as OpenCode wrote it.
+    await expect(toAcpPrompt(prompt.slice(0, 1), refuseStaging, withoutMedia)).resolves.toContainEqual({
+      type: 'text',
+      text: refusal('clip.mp4', 'video'),
+    });
   });
 
   it('embeds audio, video and PDF up to 20 MB when agy takes them, and links larger and other files', async () => {

@@ -17,7 +17,7 @@ import {
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
-import { forksWholeConversation, parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
+import { forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
 import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { registerUsage } from '../../opencode/usage/usage.ts';
 import { USAGE_TIMEOUT } from '../../opencode/usage/usage.types.ts';
@@ -28,6 +28,7 @@ import type { AgyUsage } from '../../agy/usage/usage.types.ts';
 import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog, SavedCatalog } from '../../opencode/models/models.types.ts';
+import type { HeldFile } from '../../opencode/prompt/prompt.types.ts';
 import type { ForkBoundary } from '../../opencode/sessions/sessions.types.ts';
 import type { UsageRegistration } from '../../opencode/usage/usage.types.ts';
 import type { SessionMessages } from './setup.types.ts';
@@ -217,6 +218,16 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     return pendingForks.get(sessionID);
   }
 
+  async function heldFiles(sessionID: string): Promise<readonly HeldFile[]> {
+    try {
+      return heldFilesOf(await context.session.context({ sessionID }));
+    } catch (error: unknown) {
+      log('could not read the audio and video OpenCode kept from the model', error);
+
+      return [];
+    }
+  }
+
   function learnSessionId(sessionID: string, agySessionId: string): void {
     // Opened, forked or not: from now on the session resumes its own conversation.
     pendingForks.delete(sessionID);
@@ -256,6 +267,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         onContextWindow: learnContextWindow,
         savedSessionId,
         forkSource,
+        heldFiles,
         onSessionId: learnSessionId,
         onTurnEnd: endTurn,
       });

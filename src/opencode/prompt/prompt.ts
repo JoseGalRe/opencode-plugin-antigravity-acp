@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
-import type { EmbedsMedia, FilePart, StageFile } from './prompt.types.ts';
+import type { EmbedsMedia, FilePart, HeldFile, HeldFiles, StageFile } from './prompt.types.ts';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
 /**
@@ -40,6 +40,14 @@ const COMMAND_PATTERN = /^\/([A-Za-z][\w-]*)(?=\s|$)/;
 const MEDIA_LIMIT = 20_000_000;
 
 /**
+ * The text OpenCode 2.5.0 puts in place of an audio or video file for a model on an API other than Gemini's own,
+ * whatever the model declares: the file's name and its kind.
+ */
+const MEDIA_REFUSAL = /^ERROR: Cannot read "(.+)" \(this model does not support (audio|video) input\)\. Inform the user\.$/;
+
+const NO_HELD_FILES: HeldFiles = () => Promise.resolve([]);
+
+/**
  * Converts the new user input of an OpenCode prompt into ACP content blocks. `agy` keeps the conversation itself,
  * so only the user messages after the last assistant message are sent: earlier turns, OpenCode's system prompt and
  * its tool definitions are not. Neither is the `<conversation-checkpoint>` OpenCode replays after a compaction: the
@@ -49,9 +57,15 @@ const MEDIA_LIMIT = 20_000_000;
  * (agy 1.5.27), which its model then reads itself. Any other file is written with `stageFile` and sent as a
  * `resource_link`, which `agy` reads with its own tools: older versions ignore such files embedded (agy 1.5.16).
  *
+ * OpenCode does not hand audio or video to an `antigravity` model and sends its refusal in their place. The refused
+ * file is taken from the user's message as OpenCode stored it (`heldFiles`) and sent like any other in place of the
+ * refusal: `agy` keeps the conversation, so the file goes only with this turn and never into OpenCode's history. A
+ * refusal whose file is not found stays as text.
+ *
  * @param prompt The prompt of one model call, as OpenCode sends it to `doStream`.
  * @param stageFile Writes a file that has to be sent as a link.
  * @param embedsMedia Says whether `agy` takes audio, video and PDF files embedded.
+ * @param heldFiles Reads the audio and video files OpenCode stored with the user's message; none when omitted.
  *
  * @returns The blocks for `session/prompt`, empty when the prompt ends without new user input.
  */
@@ -59,8 +73,33 @@ export async function toAcpPrompt(
   prompt: readonly PromptMessage[],
   stageFile: StageFile,
   embedsMedia: EmbedsMedia,
+  heldFiles: HeldFiles = NO_HELD_FILES,
 ): Promise<ContentBlock[]> {
   const blocks: ContentBlock[] = [];
+  const used = new Set<HeldFile>();
+
+  let held: Promise<readonly HeldFile[]> | undefined;
+
+  async function refusedFile(text: string): Promise<HeldFile | undefined> {
+    const refused = MEDIA_REFUSAL.exec(text.trim());
+
+    if (!refused) {
+      return undefined;
+    }
+
+    held ??= heldFiles();
+
+    // Two attachments may share a name: each refusal takes the next one of its name and kind.
+    const file = (await held).find((candidate) => {
+      return !used.has(candidate) && candidate.filename === refused[1] && candidate.mediaType.split('/', 1)[0] === refused[2];
+    });
+
+    if (file) {
+      used.add(file);
+    }
+
+    return file;
+  }
 
   let start = prompt.length;
 
@@ -84,7 +123,11 @@ export async function toAcpPrompt(
       }
 
       if (part.type === 'text') {
-        if (part.text.length > 0) {
+        const file = await refusedFile(part.text);
+
+        if (file) {
+          blocks.push(await fileBlock({ type: 'file', ...file }, stageFile, embedsMedia));
+        } else if (part.text.length > 0) {
           blocks.push({ type: 'text', text: part.text });
         }
       } else {

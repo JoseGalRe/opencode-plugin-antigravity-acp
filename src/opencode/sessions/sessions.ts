@@ -1,6 +1,7 @@
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
-import type { ForkBoundary, SessionMessageRef } from './sessions.types.ts';
+import type { HeldFile } from '../prompt/prompt.types.ts';
+import type { ForkBoundary, SessionMessageRef, StoredMessage } from './sessions.types.ts';
 
 /**
  * Reads a saved OpenCode-to-ACP session mapping from plugin storage, ignoring malformed entries.
@@ -66,6 +67,29 @@ export function forksWholeConversation(messages: readonly SessionMessageRef[], b
   const left = messages.slice(boundary.type === 'through' ? index + 1 : index);
 
   return !left.some((message) => message.type === 'user' || message.type === 'assistant');
+}
+
+/**
+ * The audio and video files of a session's last user message, as OpenCode stored them inline: the ones OpenCode
+ * refuses to hand to an `antigravity` model. A file without a name, or kept outside the message, is left out.
+ *
+ * @param messages The session's messages, oldest first, as `ctx.session.context` returns them.
+ *
+ * @returns The files, in the message's order; none when the last user message has none.
+ */
+export function heldFilesOf(messages: readonly StoredMessage[]): HeldFile[] {
+  const last = messages.findLast((message) => message.type === 'user');
+  const held: HeldFile[] = [];
+
+  for (const file of last?.files ?? []) {
+    const kind = file.mime.split('/', 1)[0];
+
+    if ((kind === 'audio' || kind === 'video') && file.source.type === 'inline' && file.name && file.data) {
+      held.push({ filename: file.name, mediaType: file.mime, data: file.data });
+    }
+  }
+
+  return held;
 }
 
 function trim(sessions: Map<string, string>): void {

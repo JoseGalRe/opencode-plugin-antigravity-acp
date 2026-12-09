@@ -30,3 +30,44 @@ export type SessionMessageRef = {
    */
   readonly type: string;
 };
+
+/**
+ * A file OpenCode stored with a user message, as much of it as reading it back needs.
+ */
+export type StoredFile = {
+  /**
+   * The file's bytes in base64 for an inline file; for one kept elsewhere, not the bytes.
+   */
+  readonly data: string;
+  /**
+   * Its media type (`video/mp4`).
+   */
+  readonly mime: string;
+  /**
+   * Its name (`clip.mp4`); `undefined` when it has none.
+   */
+  readonly name?: string | undefined;
+  /**
+   * Where its bytes are: `inline` in `data`, or `uri` for a file the server keeps.
+   */
+  readonly source: {
+    /**
+     * `inline` or `uri`.
+     */
+    readonly type: string;
+  };
+};
+
+/**
+ * One message of a session, as much of it as reading the files of a user message needs.
+ */
+export type StoredMessage = {
+  /**
+   * The message kind (`user`, `assistant`, …).
+   */
+  readonly type: string;
+  /**
+   * The files attached to a user message; `undefined` for other kinds and for a message without files.
+   */
+  readonly files?: readonly StoredFile[] | undefined;
+};

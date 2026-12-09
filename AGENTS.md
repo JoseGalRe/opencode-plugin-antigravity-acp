@@ -71,8 +71,8 @@ holding the module, its `*.types.ts` and its `*.test.ts` (`src/opencode/turn/tur
 - `src/plugin/`: `setup/` registers the `antigravity` provider, its language models (`aisdk` hooks) and the session
   hooks; `options/` reads the plugin options (`AntigravityOptions` documents each one).
 - `src/opencode/`: the OpenCode side. `language-model/` (`doStream`), `turn-runner/` (park and resume), `tools/`,
-  `prompt/`, `turn/`, `models/`, `sessions/` (resume mapping, forks), `attachments/`, `compaction/`, `permission/`,
-  `usage/` (the `antigravity` quota RPC), `ids/`, `ai-sdk/`.
+  `prompt/`, `turn/`, `models/`, `sessions/` (resume mapping, forks, stored attachments), `attachments/`,
+  `compaction/`, `permission/`, `usage/` (the `antigravity` quota RPC), `ids/`, `ai-sdk/`.
 - `src/agy/`: `runtime/` (one `agy acp` process and its sessions), `pool/` (one runtime per OpenCode server),
   `process/` (starts `agy acp`), `usage/` (`agy usage --json`).
 - `src/mcp/`: the tools bridge. `bridge/` is the plugin's Unix socket end and the wire contract; `server/` is the MCP

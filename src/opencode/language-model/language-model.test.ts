@@ -1,3 +1,5 @@
+// cspell: words AQID
+
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -326,6 +328,45 @@ describe('createLanguageModel', () => {
     const { stream } = await model.doStream(call('/papita do it', { [SESSION_HEADER]: 'ses_a' }));
 
     expect(text(await collect(stream))).toContain('echo: /papita do it');
+  });
+
+  it('sends the audio OpenCode refused, read back for the session, and the refusal as text without heldFiles', async () => {
+    const refusal = 'ERROR: Cannot read "note.wav" (this model does not support audio input). Inform the user.';
+    const asked: string[] = [];
+    const agy = startRuntime();
+
+    const refused = (sessionID: string): CallOptions => ({
+      prompt: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'count the beeps' },
+            { type: 'text', text: refusal },
+          ],
+        },
+      ],
+      headers: { [SESSION_HEADER]: sessionID },
+    });
+
+    const model = createLanguageModel(
+      'gemini-4-neon',
+      modelContext(agy, {
+        heldFiles: (sessionID) => {
+          asked.push(sessionID);
+
+          return Promise.resolve([{ filename: 'note.wav', mediaType: 'audio/wav', data: 'AQID' }]);
+        },
+      }),
+    );
+
+    const held = await model.doStream(refused('ses_held'));
+
+    expect(text(await collect(held.stream))).toContain('count the beeps [audio]');
+    expect(asked).toEqual(['ses_held']);
+
+    const plain = await createLanguageModel('gemini-4-neon', modelContext(agy)).doStream(refused('ses_plain'));
+
+    expect(text(await collect(plain.stream))).toContain(refusal);
   });
 
   it('does not offer doGenerate', async () => {

@@ -1,3 +1,5 @@
+// cspell: words AQID
+
 import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -85,6 +87,13 @@ type CompactionEvent =
   | { type: 'session.compaction.ended'; data: { sessionID: string } }
   | { type: 'session.compaction.failed'; data: { sessionID: string } };
 
+type SessionMessageStub = {
+  id?: string;
+  type: string;
+  text?: string;
+  files?: Array<{ data: string; mime: string; name?: string; source: { type: string } }>;
+};
+
 type Harness = {
   context: Plugin.Context;
   storage: Map<string, unknown>;
@@ -107,7 +116,7 @@ type Harness = {
   setSessionTitle: (title: string | undefined) => void;
   setFailSessionUpdate: (fail: boolean) => void;
   updatedTitles: Array<{ sessionID: string; title: string | undefined }>;
-  setSessionMessages: (messages: Array<{ id?: string; type: string; text?: string }> | Error) => void;
+  setSessionMessages: (messages: SessionMessageStub[] | Error) => void;
   callUsage: (input: unknown) => Promise<unknown>;
   usageEvents: unknown[];
   usageDisposals: () => number;
@@ -183,7 +192,7 @@ function createHarness(
   let parentID: string | undefined;
   let sessionTitle: string | undefined;
   let failSessionUpdate = false;
-  let sessionMessages: Array<{ id?: string; type: string; text?: string }> | Error = [];
+  let sessionMessages: SessionMessageStub[] | Error = [];
   let reloads = 0;
 
   const updatedTitles: Array<{ sessionID: string; title: string | undefined }> = [];
@@ -820,6 +829,50 @@ describe('setup', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(await answer('ses_dropped', 'show-fork')).toBe('forked from: none');
+  });
+
+  it('reads back the audio OpenCode refused from the stored message, and leaves the refusal when it cannot', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const refusal = 'ERROR: Cannot read "note.wav" (this model does not support audio input). Inform the user.';
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    async function answer(sessionID: string): Promise<string> {
+      const turn = await languageModelOf(harness)?.doStream({
+        prompt: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'count the beeps' },
+              { type: 'text', text: refusal },
+            ],
+          },
+        ],
+        headers: { [SESSION_HEADER]: sessionID },
+      });
+
+      return textOf(turn ? await collect(turn.stream) : []);
+    }
+
+    harness.setSessionMessages([
+      {
+        type: 'user',
+        text: 'count the beeps',
+        files: [{ data: 'AQID', mime: 'audio/wav', name: 'note.wav', source: { type: 'inline' } }],
+      },
+    ]);
+
+    expect(await answer('ses_held')).toContain('count the beeps [audio]');
+
+    harness.setSessionMessages(new Error('context failed'));
+
+    expect(await answer('ses_unread')).toContain(refusal);
+
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('could not read the audio and video OpenCode kept from the model'),
+      expect.any(Error),
+    );
   });
 
   it('works without the RPC on an OpenCode that has none, logging why the quota is not offered', async () => {
