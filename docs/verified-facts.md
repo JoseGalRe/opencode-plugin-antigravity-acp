@@ -13,14 +13,19 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 - ACP protocol version 1; `agentInfo.name` is `Antigravity ACP Server` (1.5.16, 2026-11-24).
 - Capabilities: `loadSession`; sessions `resume`, `close`, `load`, `list`, `additionalDirectories`; prompts with images
   and embedded context, no audio; `_meta.antigravity.systemPrompt.append`. No MCP http/sse unless
-  `--process-per-session` (1.5.16). 1.5.25 adds `autoReview` to `agentCapabilities._meta.antigravity`.
+  `--process-per-session` (1.5.16). 1.5.25 adds `autoReview` to `agentCapabilities._meta.antigravity`. 1.5.27
+  (2026-12-09) advertises `promptCapabilities.audio`, `sessionCapabilities.fork` and `mcpCapabilities.http`.
 - `session/new` returns config options `model`, `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode`
-  (`default`, `accept-edits`, `auto`, `plan`) (1.5.16). Models offered to this client in 1.5.20 and 1.5.25:
+  (`default`, `accept-edits`, `auto`, `plan`) (1.5.16). Models offered to this client in 1.5.20, 1.5.25 and 1.5.27:
   `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, three `gemini-pro-orchestrator*`, `claude-opus-5-5` and
   `claude-sonnet-5-5` (GPT-OSS, offered in 1.5.16, is gone). 1.3.0 offered Claude only to clients whose
   `clientInfo.name` was on an allowlist (Zed, Xcode, JetBrains; antigravity-cli issue #1318).
 - `session/new` also returns the plan in `_meta.antigravity.tier` (`{ name, id, upgradeUri }`), and each session sends
   `usage_update` with `used` and the context window `size` (1,048,576). Nothing in ACP reports remaining quota.
+- `agy usage --json` (1.5.27, 2026-12-09) reports the account quota without opening a conversation or spending any:
+  `command.data.groups[]` (`Gemini Models`, `Claude and GPT models`), each with `buckets[]` of `id` (`gemini-weekly`,
+  `gemini-5h`, `3p-weekly`, `3p-5h`), `window` (`weekly`, `5h`), `remaining_fraction` (0 to 1) and `reset_time` (ISO;
+  missing while the bucket is unused); `response` holds the same as tab-separated text.
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
   `session/resume`.
 
