@@ -1,5 +1,18 @@
 # opencode-plugin-antigravity-acp
 
+## 0.11.0
+
+### Minor Changes
+
+- Audio and video you attach in OpenCode now reach Antigravity. OpenCode 2.5.0 hands them only to models on Google's
+  own APIs and gives any other model "this model does not support audio input" in their place, so `agy` never saw
+  them. The plugin now reads the file back from your message as OpenCode stored it and sends it to `agy` in place of
+  that refusal, up to 20 MB (`agy` 1.5.27 or later); its model hears or watches it with no tool call. OpenCode's own
+  history keeps the refusal, and the file goes only with that turn.
+- In OpenChamber this does not work yet: OpenChamber replaces audio and video with a note naming the saved file
+  before OpenCode sees them. The 0.10.0 notes said audio and video went in the prompt; until this version they did
+  not reach `agy` at all.
+
 ## 0.10.0
 
 ### Minor Changes
