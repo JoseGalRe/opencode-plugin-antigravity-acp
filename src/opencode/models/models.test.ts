@@ -104,7 +104,21 @@ describe('parseCatalog', () => {
       thoughtLevels: ['low', 'high'],
     });
 
-    expect(parseCatalog(saved, 'all')?.models.map((model) => model.id)).toEqual(['gemini-4-neon', 'claude-opus-5-5']);
+    expect(parseCatalog({ ...saved, scope: 'all' }, 'all')?.models.map((model) => model.id)).toEqual([
+      'gemini-4-neon',
+      'claude-opus-5-5',
+    ]);
+  });
+
+  it('does not use under all a catalog saved under gemini or without a scope, which lacks the other models', () => {
+    const saved = {
+      models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+      thoughtLevels: ['low'],
+    };
+
+    expect(parseCatalog(saved, 'all')).toBeUndefined();
+    expect(parseCatalog({ ...saved, scope: 'gemini' }, 'all')).toBeUndefined();
+    expect(parseCatalog({ ...saved, scope: 'gemini' }, 'gemini')?.models).toEqual(saved.models);
   });
 
   it('ignores what is missing or has no usable model', () => {

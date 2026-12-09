@@ -677,6 +677,29 @@ describe('setup', () => {
         { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
         { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
       ],
+      scope: 'all',
+    });
+  });
+
+  it('lists the models again when models changes to all after a catalog was saved under gemini', async () => {
+    const harness = createHarness({
+      options: { models: 'all' },
+      initialStorage: {
+        catalog: {
+          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
+          thoughtLevels: ['low', 'high'],
+          scope: 'gemini',
+        },
+      },
+    });
+
+    cleanups.push(await setup(harness.context));
+
+    expect(harness.reloads).toBe(1);
+
+    expect(harness.storage.get('catalog')).toMatchObject({
+      models: expect.arrayContaining([{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }]),
+      scope: 'all',
     });
   });
 

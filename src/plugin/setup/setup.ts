@@ -23,7 +23,7 @@ import { readOptions } from '../options/options.ts';
 import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
-import type { AgyCatalog } from '../../opencode/models/models.types.ts';
+import type { AgyCatalog, SavedCatalog } from '../../opencode/models/models.types.ts';
 import type { SessionMessages } from './setup.types.ts';
 import type { Model, Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
@@ -263,10 +263,14 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
       try {
         await context.provider.reload();
-        await context.storage.set(CATALOG_KEY, {
+
+        const stored: SavedCatalog = {
           models: next.models.map((model) => ({ ...model })),
           thoughtLevels: [...next.thoughtLevels],
-        });
+          scope: options.models,
+        };
+
+        await context.storage.set(CATALOG_KEY, stored);
       } catch (error: unknown) {
         log('could not register the models agy offers', error);
       }

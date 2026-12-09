@@ -62,7 +62,8 @@ export function allowsModel(scope: ModelScope, id: string): boolean {
 
 /**
  * Reads a catalog saved in plugin storage, checking its shape and keeping only the models the `models` option allows
- * again (it may have been saved under another setting).
+ * again (it may have been saved under another setting). Under `all`, a catalog not saved under `all` is not used:
+ * it lacks the models the narrower scope left out, so `agy` must list them again.
  *
  * @param value The stored JSON, or `undefined` when nothing was saved.
  * @param scope The `models` option.
@@ -71,6 +72,10 @@ export function allowsModel(scope: ModelScope, id: string): boolean {
  */
 export function parseCatalog(value: unknown, scope: ModelScope): AgyCatalog | undefined {
   if (value === null || typeof value !== 'object' || !('models' in value) || !('thoughtLevels' in value)) {
+    return undefined;
+  }
+
+  if (scope === 'all' && !('scope' in value && value.scope === 'all')) {
     return undefined;
   }
 

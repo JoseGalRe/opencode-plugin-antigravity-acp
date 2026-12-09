@@ -61,3 +61,14 @@ export type AgyCatalog = {
    */
   readonly thoughtLevels: readonly string[];
 };
+
+/**
+ * The catalog as the plugin saves it in plugin storage, to register the models at once on the next start.
+ */
+export type SavedCatalog = AgyCatalog & {
+  /**
+   * The `models` option the catalog was limited to when saved. A catalog saved under `gemini`, or before the plugin
+   * saved this field, lacks the other models, so `parseCatalog` does not use it under `all`.
+   */
+  readonly scope: ModelScope;
+};
