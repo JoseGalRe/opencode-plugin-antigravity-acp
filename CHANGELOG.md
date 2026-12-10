@@ -1,5 +1,18 @@
 # opencode-plugin-antigravity-acp
 
+## 0.12.0
+
+### Minor Changes
+
+- OpenCode's terminal UI now shows your Antigravity quota. `/agy-usage`, or **Antigravity usage** in the command
+  palette, opens a table with the Gemini models' 5-hour and weekly windows, then the other models' as **Others**: how
+  much of each is used and when it resets.
+- The session sidebar keeps the same figures under **Antigravity**, updated after each turn. By default it shows only
+  in sessions that have used an `antigravity` model; the new `sidebar` option (`"session"`, `"always"` or `"off"`)
+  changes that, and **Antigravity: toggle sidebar** in the palette hides or shows it, remembered across restarts.
+- The terminal UI part comes with the npm package or the repository's folder. The single `.js` file attached to a
+  release is still the whole provider, without it.
+
 ## 0.11.1
 
 ### Patch Changes
