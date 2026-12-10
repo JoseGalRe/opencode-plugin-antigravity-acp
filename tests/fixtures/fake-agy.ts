@@ -1,7 +1,8 @@
 // A stand-in for `agy acp`: an ACP server on stdio shaped like agy 1.5.16. `session/new` offers Gemini, Claude
 // and GPT-OSS models and the thinking levels; each turn thinks, runs one tool and answers with the prompt's text.
 // A prompt containing "permission" asks for permission first and reports the outcome ("bridged-permission" asks it
-// for `mcp_opencode_skill`, or `mcp_opencode_db_query` when the prompt also says `db_query`); a leading `/compact`
+// for `mcp_opencode_skill`, `mcp_opencode_b4823f84_skill` when `disambiguated`, or `mcp_opencode_db_query` when the
+// prompt also says `db_query`); a leading `/compact`
 // compacts. Right after `session/new` it announces its slash commands, as agy does. It reports the arguments it was
 // started with in `initialize`, and the options set on a session in its answer. Like agy 1.5.27 it advertises
 // `promptCapabilities.audio`, `sessionCapabilities.fork` and `_meta.antigravity.systemPrompt.append` (none of them
@@ -12,7 +13,8 @@
 //
 // Like agy 1.5.20 it starts the stdio `mcpServers` of `session/new` and `session/resume` (initialize, tools/list) and
 // stops them on `session/close`. A prompt containing `use-opencode:<tool>` (optionally followed by a JSON object of
-// arguments) calls `<tool>` on the `opencode` server: a pending `tool_call` named `mcp_opencode_<tool>`, a permission
+// arguments) calls `<tool>` on the `opencode` server: a pending `tool_call` named `mcp_opencode_<tool>` (or
+// `mcp_opencode_b4823f84_<tool>` when the prompt also says `disambiguated`), a permission
 // request, then `tools/call` with agy's `_meta`; the turn ends with `tool result: <text>`. `twice` makes the same call
 // again after the first answer (`tool result: <first> | <second>`). `mcp-timeout:<ms>` cuts the call after that long,
 // as agy's 3-minute limit does (`notifications/cancelled`); a `session/cancel` within 200 ms ends the turn
@@ -443,7 +445,11 @@ agent()
           ? {
               toolCallId: 'perm-1',
               title: 'mcp tool',
-              name: text.includes('db_query') ? 'mcp_opencode_db_query' : 'mcp_opencode_skill',
+              name: text.includes('db_query')
+                ? 'mcp_opencode_db_query'
+                : text.includes('disambiguated')
+                  ? 'mcp_opencode_b4823f84_skill'
+                  : 'mcp_opencode_skill',
               kind: 'other',
               rawInput: {},
             }
@@ -523,7 +529,7 @@ async function callOpenCode(
   client: AcpClient,
 ): Promise<{ stopReason: 'end_turn' | 'cancelled' }> {
   const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: value });
-  const name = `mcp_opencode_${tool}`;
+  const name = text.includes('disambiguated') ? `mcp_opencode_b4823f84_${tool}` : `mcp_opencode_${tool}`;
 
   const toolCall = {
     toolCallId: 'mcp-call-1',

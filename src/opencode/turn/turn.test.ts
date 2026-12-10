@@ -324,6 +324,15 @@ describe('createTurnTranslator', () => {
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-1', status: 'completed' }),
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', name: 'mcp_opencode_question' }),
       ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-2', status: 'failed' }),
+      ...translator.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'mcp-3',
+        title: 'mcp_opencode_b4823f84_skill',
+        name: 'mcp_opencode_b4823f84_skill',
+        kind: 'other',
+        status: 'pending',
+      }),
+      ...translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'mcp-3', status: 'completed' }),
     ];
 
     expect(hidden).toEqual([]);

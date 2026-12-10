@@ -531,6 +531,29 @@ describe('the tools bridge', () => {
     expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
   });
 
+  it('parks and resumes a bridged call when agy disambiguates the bridge server name', async () => {
+    const model = createLanguageModel(
+      'gemini-4-neon',
+      modelContext(startRuntime({ bridge: true }), { tools: true, requestPermission: allowAll }),
+    );
+
+    const first = withTools('use-opencode:skill {"name":"tdd"} disambiguated', 'ses_disambiguated');
+    const parked = await collect((await model.doStream(first)).stream);
+    const toolCall = bridgedCall(parked);
+
+    expect(toolCall).toMatchObject({ type: 'tool-call', toolName: 'skill', input: '{"name":"tdd"}' });
+    expect(toolCall).not.toHaveProperty('providerExecuted');
+    expect(parked.filter((part) => part.type === 'tool-call')).toHaveLength(1);
+    expect(parked.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
+
+    const resumed = await collect(
+      (await model.doStream(resumeWith(first, String(toolCall?.toolCallId), 'skill loaded', 'ses_disambiguated'))).stream,
+    );
+
+    expect(text(resumed)).toBe('tool result: skill loaded');
+    expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+  });
+
   it('parks twice in one turn when agy makes two calls one after the other', async () => {
     const model = createLanguageModel(
       'gemini-4-neon',

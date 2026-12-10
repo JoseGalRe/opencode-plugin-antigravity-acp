@@ -31,10 +31,11 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    never gets the bridge in that `agy` process. Each tool carries `_meta["antigravity/alwaysLoad"]: true`
    (`ALWAYS_LOAD`): since agy 1.5.26 a client's MCP tools otherwise load lazily, and the model would see only the
    generic `call_mcp_tool`, without the tools' names, their descriptions or the Code Mode catalog.
-2. `agy`'s permission request for exactly `mcp_opencode_<tool>`, `<tool>` bridged for that session, is allowed at
-   once, and its `tool_call` updates are not streamed: OpenCode applies its own rules and shows the call when it runs
-   the tool. Any other name (`mcp_opencode_db_query` from a server `opencode_db`) goes through OpenCode's rules and is
-   streamed.
+2. `agy`'s permission request for `mcp_opencode_<tool>` or `mcp_opencode_<8-hex>_<tool>` (when multiple sessions share
+   one `agy acp` process, `agy` disambiguates colliding `opencode` server names with an 8-hex-character hash suffix),
+   with `<tool>` bridged for that session, is allowed at once, and its `tool_call` updates are not streamed: OpenCode
+   applies its own rules and shows the call when it runs the tool. Any other name (`mcp_opencode_db_query` from a server
+   `opencode_db`) goes through OpenCode's rules and is streamed.
 3. A `tools/call` **parks** the turn: the model call gets a plain `tool-call` and, after a 300 ms settle window
    (`PARK_SETTLE`, for calls made together) and once `agy`'s own tool calls of the step have their results,
    `finish` with `tool-calls`. The ACP prompt stays open.

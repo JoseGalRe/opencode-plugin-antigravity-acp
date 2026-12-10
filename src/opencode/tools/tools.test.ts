@@ -464,12 +464,21 @@ describe('withCodemodeCatalog', () => {
 });
 
 describe('isBridgedToolName', () => {
-  const offered = new Set(['skill', 'execute']);
+  const offered = new Set(['skill', 'execute', 'opencode_worktree_list']);
 
-  it('matches exactly mcp_opencode_ and a tool bridged for the session', () => {
+  it('matches mcp_opencode_ and agy’s disambiguated mcp_opencode_<8-hex>_ for a tool bridged for the session', () => {
     expect(isBridgedToolName('mcp_opencode_skill', offered)).toBe(true);
+    expect(isBridgedToolName('mcp_opencode_b4823f84_skill', offered)).toBe(true);
+    expect(isBridgedToolName('mcp_opencode_9762085f_execute', offered)).toBe(true);
+    expect(isBridgedToolName('mcp_opencode_01234567_opencode_worktree_list', offered)).toBe(true);
     expect(isBridgedToolName('mcp_opencode_db_query', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_b4823f84_query', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_b4823f8_skill', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_b4823f840_skill', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_B4823F84_skill', offered)).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_1234567g_skill', offered)).toBe(false);
     expect(isBridgedToolName('mcp_opencode_skill', new Set())).toBe(false);
+    expect(isBridgedToolName('mcp_opencode_b4823f84_skill', new Set())).toBe(false);
     expect(isBridgedToolName('skill', offered)).toBe(false);
     expect(isBridgedToolName(undefined, offered)).toBe(false);
     expect(isBridgedToolName(null, offered)).toBe(false);

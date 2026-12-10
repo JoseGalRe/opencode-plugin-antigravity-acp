@@ -20,7 +20,9 @@ export const AGY_OWN_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The prefix `agy` gives the bridge's tools in permission requests and tool call updates (`mcp_opencode_skill`).
+ * The prefix `agy` gives the bridge's tools in permission requests and tool call updates (`mcp_opencode_skill`). When
+ * more than one session in the same `agy acp` process registers the `opencode` server with different arguments, `agy`
+ * inserts an 8-hex-character hash suffix (`mcp_opencode_<8-hex>_<tool>`).
  */
 export const BRIDGED_TOOL_PREFIX = 'mcp_opencode_';
 

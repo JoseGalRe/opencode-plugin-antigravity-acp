@@ -67,6 +67,10 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   on `session/close`. The model sees each tool directly as `mcp_<server>_<tool>`. Since 1.5.26 it does not (checked
   with 1.5.27, 2026-12-09): it sees only `call_mcp_tool`, not the tool's name or description, unless the tool in
   `tools/list` carries `_meta["antigravity/alwaysLoad"]: true`, which shows it as before.
+- When multiple sessions in the same `agy acp` process register a stdio MCP server with the same `name` (`opencode`)
+  and different arguments (`--session`), `agy` disambiguates subsequent servers as `<name>_<8 lowercase hex>` (for
+  example `opencode_b4823f84`), exposing their tools to the model and in ACP `tool_call` / `session/request_permission`
+  as `mcp_opencode_<8-hex>_<tool>` (1.5.27–1.5.28, 2026-12-10).
 - Before each `tools/call`, `agy` sends `session/request_permission` (`allow` / `deny`) for the call, and reports it as
   a `tool_call` (`kind: other`) whose `rawInput` adds a `toolSummary` that the MCP arguments do not carry.
 - Each `tools/call` carries `_meta` with `antigravity.google/conversation_id` (the ACP session ID),
