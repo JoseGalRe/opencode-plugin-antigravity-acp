@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 
 import { defineConfig } from 'vite-plus';
 
+import type { PackUserConfig } from 'vite-plus/pack';
+
 /**
  * Network modules: the plugin never contacts Google or Antigravity itself (see AGENTS.md).
  */
@@ -48,37 +50,68 @@ const BUNDLED_LICENSES = [
   ['zod', 'https://github.com/colinhacks/zod'],
 ].map(([name, url]) => `Includes ${name} (${url}):\n${readFileSync(`node_modules/${name}/LICENSE`, 'utf8').trimEnd()}`);
 
+/**
+ * The modules the TUI part imports from OpenCode's TUI instead of bundling them.
+ */
+const TUI_MODULES = ['@opentui/solid', 'solid-js'];
+
+/**
+ * What every part's build shares: one self-contained ESM file that imports only Node built-ins.
+ */
+const PACK = {
+  clean: true,
+  deps: {
+    alwaysBundle: [/.*/],
+    onlyBundle: false,
+    onlyImport: [],
+  },
+  dts: false,
+  fixedExtension: false,
+  format: ['esm'],
+  inputOptions: {
+    experimental: {
+      attachDebugInfo: 'none',
+    },
+  },
+  minify: true,
+  platform: 'node',
+  root: 'src',
+  sourcemap: false,
+  target: 'node26',
+} satisfies PackUserConfig;
+
 export default defineConfig({
-  pack: {
-    banner: {
-      js: `/*\n${BUNDLED_LICENSES.join('\n\n')}\n*/`,
-    },
-    clean: true,
-    deps: {
-      alwaysBundle: [/.*/],
-      onlyBundle: false,
-      onlyImport: [],
-    },
-    /**
-     * The package is an OpenCode plugin, loaded as JavaScript; nothing imports its types.
-     */
-    dts: false,
-    entry: {
-      index: 'src/index.ts',
-    },
-    fixedExtension: false,
-    format: ['esm'],
-    inputOptions: {
-      experimental: {
-        attachDebugInfo: 'none',
+  pack: [
+    {
+      ...PACK,
+      banner: {
+        js: `/*\n${BUNDLED_LICENSES.join('\n\n')}\n*/`,
+      },
+      entry: {
+        index: 'src/index.ts',
       },
     },
-    minify: true,
-    platform: 'node',
-    root: 'src',
-    sourcemap: false,
-    target: 'node26',
-  },
+    {
+      ...PACK,
+      /**
+       * OpenCode's TUI hands its plugins its own `@opentui/solid` and `solid-js`, so they stay imports, and nothing
+       * else may.
+       */
+      deps: {
+        neverBundle: TUI_MODULES,
+        onlyBundle: false,
+        onlyImport: TUI_MODULES,
+      },
+      entry: {
+        tui: 'src/tui.ts',
+      },
+      /**
+       * OpenTUI's runtime plugin finds those imports with `/(from\s+["'])/`, which needs the space a minifier drops
+       * (`from"solid-js"`): left as is, they load the package's own copies, whose Solid context has no renderer.
+       */
+      minify: false,
+    },
+  ],
   lint: {
     env: {
       node: true,
@@ -162,6 +195,7 @@ export default defineConfig({
         '**/*.test.ts',
         '**/*.types.ts',
         'src/index.ts',
+        'src/tui.ts',
         '**/*.json',
       ],
       thresholds: {

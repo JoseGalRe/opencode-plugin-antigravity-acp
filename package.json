@@ -27,7 +27,8 @@
   "type": "module",
   "exports": {
     ".": "./dist/index.js",
-    "./server": "./dist/index.js"
+    "./server": "./dist/index.js",
+    "./tui": "./dist/tui.js"
   },
   "publishConfig": {
     "access": "public"
@@ -49,9 +50,11 @@
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.13.2",
     "@opencode/plugin": "2.4.6",
+    "@opentui/solid": "0.9.17",
     "@types/node": "26.6.11",
     "@vitest/coverage-v8": "5.1.2",
     "cspell": "10.7.0",
+    "solid-js": "1.9.17",
     "vite-plus": "1.9.0",
     "zod": "4.6.7"
   },

@@ -8,7 +8,8 @@ Every version ships as a Gitea release and on npm, in this order:
    `### Patch Changes`, one bullet per change, written for the user). Commit.
 2. `GITEA_TOKEN=… pnpm release` (`scripts/release.ts`; `--dry-run` only checks): it pushes the branch and the tag
    `v<version>` and creates the Gitea release with that CHANGELOG section and `dist/index.js` attached as
-   `opencode-plugin-antigravity-acp-<version>.js` (the npm scope left out). The attached file is the whole plugin.
+   `opencode-plugin-antigravity-acp-<version>.js` (the npm scope left out). The attached file is the whole server
+   part; the TUI part, `dist/tui.js`, ships with the npm package only.
 3. `git push github main v<version>`. The tag runs `publish.yml` on GitHub, which publishes
    `@josegalre/opencode-plugin-antigravity-acp` with npm trusted publishing (OIDC: no npm token anywhere, provenance
    added; a version already on npm is skipped) and creates the GitHub release like the Gitea one.

@@ -72,17 +72,18 @@ options; list the plugin in your global config to set them.
 
 Every option is optional.
 
-| Option         | Default    | What it does                                                                                                 |
-| -------------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| `command`      | `"agy"`    | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
-| `args`         | `[]`       | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
-| `autoCompact`  | `agy`'s    | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
-| `idleTimeout`  | `"10m"`    | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
-| `tools`        | `true`     | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
-| `toolsPrompt`  | `true`     | The note on those tools in `agy`'s system prompt and the Code Mode catalog; your own text, or `false`        |
-| `catalogLimit` | `4096`     | The most characters of the Code Mode catalog                                                                 |
-| `excludeTools` | `[]`       | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
-| `models`       | `"gemini"` | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
+| Option         | Default     | What it does                                                                                                 |
+| -------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `command`      | `"agy"`     | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
+| `args`         | `[]`        | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
+| `autoCompact`  | `agy`'s     | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
+| `idleTimeout`  | `"10m"`     | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
+| `tools`        | `true`      | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
+| `toolsPrompt`  | `true`      | The note on those tools in `agy`'s system prompt and the Code Mode catalog; your own text, or `false`        |
+| `catalogLimit` | `4096`      | The most characters of the Code Mode catalog                                                                 |
+| `excludeTools` | `[]`        | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
+| `models`       | `"gemini"`  | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
+| `sidebar`      | `"session"` | When the TUI's sidebar shows your quota: in sessions that used `antigravity`, `"always"`, or `"off"`         |
 
 ## What you get
 
@@ -173,6 +174,15 @@ after each turn and cached for a minute, and spends no quota; the `updated` even
 each change. Call it on the OpenCode server as
 `POST /api/rpc/antigravity/usage?location[directory]=<project>` with `{"input": {}}`, or `{"input": {"refresh": true}}`
 to skip the cache.
+
+In the terminal UI, **Antigravity usage** in the command palette (or `/agy-usage`) shows the Gemini models' 5h and
+weekly windows, then the other models' as **Others**: how much of each is used and when it resets. The session sidebar
+keeps the same figures under **Antigravity**, updated after each turn: by default only in a session that has used an
+`antigravity` model (the `sidebar` option changes that), and never while `agy` reports no quota (not signed in, or
+signed in with an API key). **Antigravity: toggle sidebar** in the palette hides the section or shows it again; the
+TUI remembers that across restarts, ahead of the option. The TUI part is
+`dist/tui.js`, the package's `./tui` export: it loads with the npm package or the repository's folder, not with the
+single file from a release.
 
 ## Terms of service
 

@@ -64,10 +64,16 @@ sources: `docs/terms.md`.
 
 `src/` has one folder per domain (`acp`, `agy`, `mcp`, `opencode`, `plugin`) and, inside it, one folder per module
 holding the module, its `*.types.ts` and its `*.test.ts` (`src/opencode/turn/turn.ts`, `turn.types.ts`,
-`turn.test.ts`). A new module gets its own folder the same way; only `src/index.ts` sits directly in `src/`.
+`turn.test.ts`). A new module gets its own folder the same way; only the build entries, `src/index.ts` and `src/tui.ts`, sit directly in `src/`.
 
 - `src/index.ts`: the build entry. Its default export is the server plugin (`{ id, setup }`), and it exports nothing
   else. Run as the main module with `--antigravity-acp-bridge`, it runs the bridge's MCP server instead.
+- `src/tui.ts`: the TUI part's entry, a plain `{ id, setup }` object (types only from `@opencode/plugin/tui`). It reads
+  the `antigravity` RPC into the command `antigravity.usage` (`/agy-usage`, a table in the select dialog) and a
+  `sidebar.content` section that follows the `updated` event; the option `sidebar` (`SidebarMode`, read by the TUI
+  only) and the command `antigravity.sidebar` (stored in the TUI's `storage`) decide when it shows. It builds OpenTUI
+  elements without JSX (`createElement`, `insert`, `setProp` from `@opentui/solid`), so the build needs no Solid
+  compiler. Rows and texts: `src/opencode/usage-view/`.
 - `src/plugin/`: `setup/` registers the `antigravity` provider, its language models (`aisdk` hooks) and the session
   hooks; `options/` reads the plugin options (`AntigravityOptions` documents each one).
 - `src/opencode/`: the OpenCode side. `language-model/` (`doStream`), `turn-runner/` (park and resume), `tools/`,
@@ -90,12 +96,20 @@ versions are in `package.json` `engines`; pnpm downloads the `engines.runtime` N
 - `pnpm install` runs `prepare` (`vp config --no-agent`), which points `core.hooksPath` at `.vite-hooks/_`:
   `pre-commit` formats what is staged and runs `vp check --no-fmt`, `pre-push` runs `vp test`.
 - `pnpm ready` (`vp check && vp test --coverage`) is the gate, with 100% coverage per file.
-- `pnpm build` (`vp pack`) bundles `src/index.ts` into one minified ESM file, `dist/index.js`, for Node 26, without
-  declarations (`dts: false`: nothing imports a plugin's types). Keep it a single entry.
+- `pnpm build` (`vp pack`) bundles each part into one minified ESM file for Node 26, without declarations (`dts:
+  false`: nothing imports a plugin's types): `src/index.ts` into `dist/index.js` (the server part, `.` and
+  `./server`) and `src/tui.ts` into `dist/tui.js` (the TUI part, `./tui`). Each part is its own build in `pack`, so
+  they share no chunk and each file stands alone; keep it that way.
 - **Every dependency is bundled.** `dist/index.js` imports only Node built-ins (`deps.onlyImport: []` fails the build
   otherwise), so it runs without `node_modules`, as a single plugin file; all packages are `devDependencies`. Its
   banner carries the licenses of what it bundles (`BUNDLED_LICENSES` in `vite.config.ts`): add a package there when it
   ends up in the bundle.
+- **Except the TUI's own modules.** `dist/tui.js` imports only `@opentui/solid` and `solid-js` (`TUI_MODULES` in
+  `vite.config.ts`), which OpenCode's Bun TUI rewrites to its own copies; a bundled copy would not share its renderer.
+  Their devDependencies are pinned to the versions OpenCode ships (`@opentui/solid` 0.9.13, `solid-js` 1.9.17 for
+  OpenCode 2.5.0): move them with OpenCode. The TUI build is not minified: OpenTUI's rewriter finds imports with
+  `/(from\s+["'])/`, so a minified `from"solid-js"` loads the package's own copy, whose Solid context has no renderer
+  (`No renderer found`).
 - `@opencode/plugin` is used for types only (`import type`): OpenCode provides its own modules to plugins, and a value
   import would bundle Effect and OpenCode's schemas. The plugin is a plain object.
 - `zod` is bundled because the ACP SDK validates with it, and stays full `zod`: the SDK imports `zod/v4` and its
