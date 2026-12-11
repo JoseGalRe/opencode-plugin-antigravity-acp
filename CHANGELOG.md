@@ -1,5 +1,16 @@
 # opencode-plugin-antigravity-acp
 
+## 0.13.0
+
+### Minor Changes
+
+- Forking an `antigravity` session at an earlier message now keeps `agy`'s conversation up to that point, with
+  `agy` 1.5.28 or later: the fork's `agy` conversation stops after the last turn it kept. Before, only a fork of the
+  whole session did; one cut earlier started a new conversation. This works for turns answered by this version or
+  later. A cut between a message and its answer, or an older `agy`, still starts a new conversation.
+- A quota window `agy` cannot measure (`agy` 1.5.28 leaves its share out) now shows as "quota info unavailable" in the
+  terminal UI instead of disappearing.
+
 ## 0.12.1
 
 ### Patch Changes
