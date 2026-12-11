@@ -20,9 +20,10 @@ export type AgyUsageBucket = {
    */
   readonly window: string;
   /**
-   * The share of the limit still available, from 0 (used up) to 1 (untouched).
+   * The share of the limit still available, from 0 (used up) to 1 (untouched). Omitted when `agy` does not know it:
+   * since agy 1.5.28 it leaves `remaining_fraction` out then, where it used to report 0.
    */
-  readonly remaining: number;
+  readonly remaining?: number;
   /**
    * When the limit fully refreshes, as an ISO 8601 time. Omitted while the limit is untouched: `agy` sends no time then.
    */

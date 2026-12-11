@@ -101,7 +101,7 @@ const BUCKET_SCHEMA = {
       type: 'string',
     },
   },
-  required: ['id', 'name', 'window', 'remaining'],
+  required: ['id', 'name', 'window'],
   additionalProperties: false,
 } as const;
 

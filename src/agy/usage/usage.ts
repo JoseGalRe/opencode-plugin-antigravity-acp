@@ -96,7 +96,13 @@ function toBucket(value: unknown): AgyUsageBucket[] {
   const window = fieldOf(value, 'window');
   const remaining = fieldOf(value, 'remaining_fraction');
 
-  if (typeof id !== 'string' || typeof name !== 'string' || typeof window !== 'string' || !isFraction(remaining)) {
+  // A missing share is unknown (agy 1.5.28 leaves it out); one in another shape makes the bucket unreadable.
+  if (
+    typeof id !== 'string' ||
+    typeof name !== 'string' ||
+    typeof window !== 'string' ||
+    (remaining !== undefined && !isFraction(remaining))
+  ) {
     return [];
   }
 
@@ -108,7 +114,7 @@ function toBucket(value: unknown): AgyUsageBucket[] {
       id,
       name,
       window,
-      remaining,
+      ...(remaining === undefined ? {} : { remaining }),
       ...(typeof resetsAt === 'string' && resetsAt.length > 0 ? { resetsAt } : {}),
       ...(typeof description === 'string' && description.length > 0 ? { description } : {}),
     },

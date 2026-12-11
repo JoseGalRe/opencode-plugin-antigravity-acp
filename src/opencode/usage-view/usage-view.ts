@@ -33,8 +33,7 @@ function isBucket(value: unknown): value is AgyUsageBucket {
     typeof value.name === 'string' &&
     'window' in value &&
     typeof value.window === 'string' &&
-    'remaining' in value &&
-    typeof value.remaining === 'number' &&
+    (!('remaining' in value) || typeof value.remaining === 'number') &&
     (!('resetsAt' in value) || typeof value.resetsAt === 'string')
   );
 }
@@ -126,17 +125,28 @@ export function usageRows(snapshot: UsageSnapshot, now: number): UsageRow[] {
     }
 
     for (const bucket of buckets) {
-      const used = Math.round(Math.min(100, Math.max(0, (1 - bucket.remaining) * 100)) * 10) / 10;
       const reset = resetsIn(bucket, now);
+
+      // `agy` did not say how much is left: shown as unknown, not as used up.
+      const used =
+        bucket.remaining === undefined
+          ? undefined
+          : `${Math.round(Math.min(100, Math.max(0, (1 - bucket.remaining) * 100)) * 10) / 10}%`;
+
+      let footer = `resets in ${reset}`;
+
+      if (reset === undefined) {
+        footer = used === undefined ? 'no reset time' : 'not used yet';
+      }
 
       rows.push({
         category,
         title: bucket.window.padEnd(width),
-        description: `${used}% used`,
-        footer: reset === undefined ? 'not used yet' : `resets in ${reset}`,
+        description: used === undefined ? 'quota info unavailable' : `${used} used`,
+        footer,
         value: rows.length,
         label: `${short} ${bucket.window}`,
-        detail: reset === undefined ? `${used}%` : `${used}% · ${reset}`,
+        detail: [used ?? 'unavailable', ...(reset === undefined ? [] : [reset])].join(' · '),
       });
     }
   }

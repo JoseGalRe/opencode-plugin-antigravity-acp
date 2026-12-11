@@ -92,6 +92,26 @@ describe('usageRows', () => {
     ]);
   });
 
+  it('shows a window whose share agy does not know as unavailable, not as used up', () => {
+    const snapshot: UsageSnapshot = {
+      readAt: NOW,
+      groups: [
+        {
+          name: 'Gemini Models',
+          buckets: [
+            { id: 'gemini-5h', name: '5h', window: '5h' },
+            { id: 'gemini-weekly', name: 'Weekly', window: 'weekly', resetsAt: '2026-12-10T12:00:00Z' },
+          ],
+        },
+      ],
+    };
+
+    expect(usageRows(snapshot, NOW)).toMatchObject([
+      { description: 'quota info unavailable', footer: 'no reset time', detail: 'unavailable' },
+      { description: 'quota info unavailable', footer: 'resets in 1d 0h', detail: 'unavailable · 1d 0h' },
+    ]);
+  });
+
   it('has no rows when agy reported no quota', () => {
     expect(usageRows({ readAt: NOW, groups: [] }, NOW)).toEqual([]);
   });
@@ -114,9 +134,11 @@ describe('isUsageSnapshot', () => {
     expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ ...bucket, id: 1 }] }] })).toBe(false);
     expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ id: 'x' }] }] })).toBe(false);
     expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ id: 'x', name: 'X' }] }] })).toBe(false);
+    // agy 1.5.28 leaves the share out when it does not know it.
     expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ id: 'x', name: 'X', window: '5h' }] }] })).toBe(
-      false,
+      true,
     );
+    expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ ...bucket, remaining: '1' }] }] })).toBe(false);
     expect(isUsageSnapshot({ readAt: NOW, groups: [{ name: 'G', buckets: [{ ...bucket, resetsAt: 1 }] }] })).toBe(false);
   });
 });

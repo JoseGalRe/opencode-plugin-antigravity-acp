@@ -108,4 +108,8 @@ describe('parseAgyUsage', () => {
     expect(parseAgyUsage(group('1'))?.groups[0]?.buckets).toEqual([]);
     expect(parseAgyUsage(group(0))?.groups[0]?.buckets).toHaveLength(1);
   });
+
+  it('keeps a limit whose remaining share agy left out, as unknown (agy 1.5.28)', () => {
+    expect(parseAgyUsage(group(undefined))?.groups[0]?.buckets).toEqual([{ id: 'b', name: 'B', window: '5h' }]);
+  });
 });

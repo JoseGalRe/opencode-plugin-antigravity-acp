@@ -25,7 +25,9 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 - `agy usage --json` (1.5.27, 2026-12-09) reports the account quota without opening a conversation or spending any:
   `command.data.groups[]` (`Gemini Models`, `Claude and GPT models`), each with `buckets[]` of `id` (`gemini-weekly`,
   `gemini-5h`, `3p-weekly`, `3p-5h`), `window` (`weekly`, `5h`), `remaining_fraction` (0 to 1) and `reset_time` (ISO;
-  missing while the bucket is unused); `response` holds the same as tab-separated text.
+  missing while the bucket is unused); `response` holds the same as tab-separated text. Same shape in 1.5.28
+  (2026-12-10); its changelog says it now leaves `remaining_fraction` out when it does not know the share, where it
+  used to send 0 (not seen: every bucket had one).
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
   `session/resume`.
 

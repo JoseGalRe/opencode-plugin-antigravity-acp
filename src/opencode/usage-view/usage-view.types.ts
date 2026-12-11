@@ -69,11 +69,12 @@ export type UsageRow = {
    */
   readonly title: string;
   /**
-   * How much of the window is used, such as `12.5% used`.
+   * How much of the window is used, such as `12.5% used`; `quota info unavailable` when `agy` did not say.
    */
   readonly description: string;
   /**
-   * When the window resets, such as `resets in 3h 12m`; `not used yet` for a window with no reset.
+   * When the window resets, such as `resets in 3h 12m`; `not used yet` for a window with no reset, or `no reset time`
+   * when the share is unknown too.
    */
   readonly footer: string;
   /**
@@ -85,8 +86,8 @@ export type UsageRow = {
    */
   readonly label: string;
   /**
-   * The row's short figures for the TUI's sidebar: the share used and, when the window has a reset, how long until it,
-   * such as `12.5% · 3h 12m`.
+   * The row's short figures for the TUI's sidebar: the share used (`unavailable` when `agy` did not say) and, when the
+   * window has a reset, how long until it, such as `12.5% · 3h 12m`.
    */
   readonly detail: string;
 };

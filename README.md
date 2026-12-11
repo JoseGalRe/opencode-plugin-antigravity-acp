@@ -171,7 +171,9 @@ bridge cannot start, the plugin logs it and runs `agy` without OpenCode's tools.
 ## Your quota
 
 The plugin registers an RPC, `antigravity`, in each OpenCode location. Its `usage` method answers what `agy usage`
-reports: the weekly and 5-hour limits of each model group, as the share left and when it refreshes. It is read again
+reports: the weekly and 5-hour limits of each model group, as the share left and when it refreshes. A limit whose share
+`agy` does not know (`agy` 1.5.28 leaves it out) has no `remaining`, and the terminal UI shows it as unavailable
+rather than used up. It is read again
 after each turn and cached for a minute, and spends no quota; the `updated` event (`rpc.antigravity.updated`) carries
 each change. Call it on the OpenCode server as
 `POST /api/rpc/antigravity/usage?location[directory]=<project>` with `{"input": {}}`, or `{"input": {"refresh": true}}`
