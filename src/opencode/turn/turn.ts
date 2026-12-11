@@ -99,7 +99,7 @@ export function createTurnTranslator(
         type: 'tool-call',
         toolCallId: call.toolCallId,
         toolName: name,
-        input: JSON.stringify(toolInput(title, call.rawInput)),
+        input: JSON.stringify(withSummary(toolInput(title, call.rawInput), call.title)),
         providerExecuted: true,
         dynamic: true,
       },
@@ -326,6 +326,28 @@ function toolInput(title: string, rawInput: unknown): Record<string, unknown> {
   }
 
   return rawInput === undefined ? { title } : { title, input: rawInput };
+}
+
+/**
+ * Adds the keys OpenCode's clients read to summarize a call they do not know: `path` from `agy`'s `Path`, otherwise
+ * `description` from the call's title (for `run_command`, its command line). `agy`'s own keys stay as they are, and an
+ * input that already has `path` or `description` is left alone.
+ *
+ * @param input The call's input, with `title`.
+ * @param title The title `agy` gave the call, if any; without it no `description` is added.
+ */
+function withSummary(input: Record<string, unknown>, title: string | null | undefined): Record<string, unknown> {
+  if ('path' in input || 'description' in input) {
+    return input;
+  }
+
+  const path = input['Path'];
+
+  if (typeof path === 'string') {
+    return { ...input, path };
+  }
+
+  return title ? { ...input, description: title } : input;
 }
 
 function resultOf(call: ToolCall | ToolCallUpdate): ToolResult {

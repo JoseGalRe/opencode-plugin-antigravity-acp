@@ -56,7 +56,7 @@ describe('createTurnTranslator', () => {
         type: 'tool-call',
         toolCallId: 'c1',
         toolName: 'execute',
-        input: JSON.stringify({ title: 'List files', command: 'ls' }),
+        input: JSON.stringify({ title: 'List files', command: 'ls', description: 'List files' }),
         providerExecuted: true,
         dynamic: true,
       },
@@ -69,6 +69,42 @@ describe('createTurnTranslator', () => {
         dynamic: true,
       },
     ]);
+  });
+
+  it('gives agy’s file tools a path and keeps a path or description of their own', () => {
+    const translator = createTurnTranslator();
+
+    const file = translator.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'f1',
+      title: 'File Repos/app/src/a.ts',
+      name: 'edit_file',
+      rawInput: { Path: '/home/me/Repos/app/src/a.ts', Target: 'a', Replacement: 'b' },
+    });
+
+    const own = translator.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'f2',
+      title: 'Search',
+      name: 'search',
+      rawInput: { path: '/repo', Path: '/other' },
+    });
+
+    expect(file).toContainEqual(
+      expect.objectContaining({
+        input: JSON.stringify({
+          title: 'File Repos/app/src/a.ts',
+          Path: '/home/me/Repos/app/src/a.ts',
+          Target: 'a',
+          Replacement: 'b',
+          path: '/home/me/Repos/app/src/a.ts',
+        }),
+      }),
+    );
+
+    expect(own).toContainEqual(
+      expect.objectContaining({ input: JSON.stringify({ title: 'Search', path: '/repo', Path: '/other' }) }),
+    );
   });
 
   it('marks failed tools as errors and settles unfinished ones when the turn ends', () => {
