@@ -15,6 +15,7 @@ import type {
   AgyRuntime,
   AgyRuntimeOptions,
   AgySession,
+  ForkSource,
   OpenedAcpSession,
   RequestPermission,
   SessionActivity,
@@ -454,7 +455,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     requestPermission: RequestPermission,
     resumeId: string | undefined,
     tools: readonly BridgeTool[],
-    forkFrom: string | undefined,
+    forkFrom: ForkSource | undefined,
     isCurrent: () => boolean,
   ): Promise<AgySession> {
     return busy(sessionID, async () => {
@@ -494,9 +495,15 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           started = await startNew();
         }
       } else if (forkFrom !== undefined && forksSessions(client.agent)) {
-        // The fork keeps the source's history and appended system prompt text, so nothing is appended again.
+        // The fork keeps the source's history and appended system prompt text, so nothing is appended again. A cut
+        // goes in the `_meta` agy 1.5.28 reads for it, under JetBrains' key; it rejects an unknown `messageId`.
+        const cut =
+          forkFrom.messageId === undefined
+            ? {}
+            : { _meta: { jetbrains: { air: { fork: { messageId: forkFrom.messageId } } } } };
+
         try {
-          const forked = await client.forkSession({ sessionId: forkFrom, cwd, mcpServers });
+          const forked = await client.forkSession({ sessionId: forkFrom.sessionId, cwd, mcpServers, ...cut });
 
           started = { id: forked.sessionId, configOptions: forked.configOptions };
         } catch (error: unknown) {

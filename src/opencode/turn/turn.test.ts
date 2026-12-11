@@ -393,4 +393,48 @@ describe('createTurnTranslator', () => {
 
     expect(translator.park().at(-1)).toMatchObject({ usage: { inputTokens: { total: 500, noCache: 500 } } });
   });
+
+  it('names where the turn ends in agy’s conversation on its last finish only', () => {
+    const translator = createTurnTranslator(undefined, 'agy-1');
+
+    // agy 1.5.28 sends `messageId`, which the SDK's stable types leave out.
+    const thought = {
+      sessionUpdate: 'agent_thought_chunk' as const,
+      messageId: 'step-1',
+      content: { type: 'text' as const, text: 'Hm' },
+    };
+    const answer = {
+      sessionUpdate: 'agent_message_chunk' as const,
+      messageId: 'step-3',
+      content: { type: 'text' as const, text: 'Hi' },
+    };
+    const blank = {
+      sessionUpdate: 'agent_message_chunk' as const,
+      messageId: '',
+      content: { type: 'text' as const, text: '!' },
+    };
+
+    translator.update(thought);
+
+    expect(translator.park().at(-1)).not.toHaveProperty('providerMetadata');
+
+    translator.update(answer);
+    translator.update(blank);
+
+    expect(translator.finish({ stopReason: 'end_turn' }).at(-1)).toMatchObject({
+      providerMetadata: { antigravity: { sessionId: 'agy-1', messageId: 'step-3' } },
+    });
+
+    const unnamed = createTurnTranslator();
+
+    unnamed.update(answer);
+
+    expect(unnamed.finish({ stopReason: 'end_turn' }).at(-1)).not.toHaveProperty('providerMetadata');
+
+    const silent = createTurnTranslator(undefined, 'agy-1');
+
+    silent.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old agy' } });
+
+    expect(silent.finish({ stopReason: 'end_turn' }).at(-1)).not.toHaveProperty('providerMetadata');
+  });
 });

@@ -18,6 +18,23 @@ export type ForkBoundary = {
 };
 
 /**
+ * Where an `agy` turn ends in `agy`'s conversation: the turn's ACP session and the `messageId` of one of its message
+ * chunks (`step-3`, agy 1.5.28). The turn translator puts it in the `finish` part's `providerMetadata.antigravity`,
+ * OpenCode keeps it as the assistant message's `native` and copies it into forks, and a fork cut after that message
+ * starts with a `session/fork` cut after the turn.
+ */
+export type AgyTurnRef = {
+  /**
+   * The ACP session the turn ran in.
+   */
+  readonly sessionId: string;
+  /**
+   * The `messageId` `agy` gave the turn's latest message chunk; `agy` cuts a fork after the turn holding it.
+   */
+  readonly messageId: string;
+};
+
+/**
  * One message of a session, as much of it as telling turns apart needs.
  */
 export type SessionMessageRef = {
@@ -29,6 +46,11 @@ export type SessionMessageRef = {
    * The message kind (`user`, `assistant`, `compaction`, `model-switched`, …).
    */
   readonly type: string;
+  /**
+   * What the provider asked OpenCode to keep with an assistant message: an `antigravity` turn's `AgyTurnRef`;
+   * `undefined` for other kinds, other providers and turns that ended without one.
+   */
+  readonly native?: unknown;
 };
 
 /**

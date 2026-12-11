@@ -17,13 +17,19 @@ import {
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
-import { forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from '../../opencode/sessions/sessions.ts';
+import {
+  forkPoint,
+  forksWholeConversation,
+  heldFilesOf,
+  parseSessionMapping,
+  rememberSession,
+} from '../../opencode/sessions/sessions.ts';
 import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { registerUsage } from '../../opencode/usage/usage.ts';
 import { USAGE_TIMEOUT } from '../../opencode/usage/usage.types.ts';
 import { readOptions } from '../options/options.ts';
 
-import type { AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgySession, ForkSource, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { AgyUsage } from '../../agy/usage/usage.types.ts';
 import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
 import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
@@ -109,8 +115,9 @@ const EXECUTION_EVENTS = ['session.execution.interrupted', 'session.execution.fa
 const DELETION_EVENTS = ['session.deleted'] as const;
 
 /**
- * The event that says an OpenCode session was forked: when it copied a whole `antigravity` conversation, its first
- * turn forks the parent's ACP session instead of starting a new one.
+ * The event that says an OpenCode session was forked: when it copied a whole `antigravity` conversation, or cut it
+ * between turns, its first turn forks the parent's `agy` conversation (cut after the last turn kept) instead of
+ * starting a new one.
  */
 const FORK_EVENTS = ['session.forked'] as const;
 
@@ -204,8 +211,8 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const knownAgyTitles = new Map<string, string>();
   const syncedTitles = new Set<string>();
 
-  // Forked OpenCode sessions whose first turn forks their parent's ACP session, by OpenCode session.
-  const pendingForks = new Map<string, string>();
+  // Forked OpenCode sessions whose first turn forks their parent's `agy` conversation, by OpenCode session.
+  const pendingForks = new Map<string, ForkSource>();
 
   // Session mapping saves apply one at a time, so an older write never overwrites a newer one.
   let savingSessions = Promise.resolve();
@@ -214,7 +221,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     return savedSessions.get(sessionID);
   }
 
-  function forkSource(sessionID: string): string | undefined {
+  function forkSource(sessionID: string): ForkSource | undefined {
     return pendingForks.get(sessionID);
   }
 
@@ -491,16 +498,16 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   async function learnFork(sessionID: string, parentID: string, boundary: ForkBoundary): Promise<void> {
     const parentAgyId = savedSessionId(parentID);
 
-    // A parent that never ran on Antigravity has no conversation to continue.
-    if (!parentAgyId) {
-      return;
-    }
-
     try {
       const messages = await context.session.context({ sessionID: parentID });
 
-      if (forksWholeConversation(messages, boundary)) {
-        pendingForks.set(sessionID, parentAgyId);
+      // A whole copy continues the parent's conversation; one cut between turns, the conversation of the last `agy`
+      // turn it kept, cut after it. A parent with neither never ran on Antigravity, or the cut splits a turn.
+      const source: ForkSource | undefined =
+        parentAgyId && forksWholeConversation(messages, boundary) ? { sessionId: parentAgyId } : forkPoint(messages, boundary);
+
+      if (source) {
+        pendingForks.set(sessionID, source);
       }
     } catch (error: unknown) {
       log('could not read the forked session; it starts a new agy conversation', error);

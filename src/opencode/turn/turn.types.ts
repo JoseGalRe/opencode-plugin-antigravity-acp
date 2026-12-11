@@ -69,7 +69,10 @@ export type TurnTranslator = {
   readonly park: () => StreamPart[];
   /**
    * Ends the turn: closes the open block, settles tool calls that never finished as errors, and adds the `finish`
-   * part. Call it once, after `session/prompt` resolved.
+   * part. Call it once, after `session/prompt` resolved. When the translator knows the ACP session and `agy` gave the
+   * turn's messages a `messageId`, `finish` carries both as `providerMetadata.antigravity` (an `AgyTurnRef`): OpenCode
+   * keeps it with the assistant message, and copies it into forks, which is how a fork cut after this turn finds
+   * where to cut `agy`'s conversation.
    *
    * @param response The `session/prompt` response with the turn's `stopReason`.
    *

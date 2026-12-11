@@ -22,7 +22,9 @@ speaks JSON-RPC over its stdio.
 - `mcpServers` holds at most the tools bridge (`opencode`); every other ACP call passes `[]`.
 - `agy`'s credentials stay `agy`'s, and its backend (Cloud Code) is reached only through `agy`. Sign-in goes through
   ACP `authenticate` or `agy acp --login`.
-- `clientInfo` names this plugin (`CLIENT_INFO` in `src/acp/client/client.types.ts`), never another editor.
+- `clientInfo` names this plugin (`CLIENT_INFO` in `src/acp/client/client.types.ts`), never another editor. The one
+  other editor's key the plugin sends is `_meta.jetbrains.air.fork` on `session/fork`, the only place `agy` 1.5.28
+  reads a fork's cut; it is a request field, not an identity.
 - `--cloud_code_endpoint` stays `agy`'s default. Default arguments are `DEFAULT_AGY_ARGS` in
   `src/agy/process/process.ts`.
 - Advertise an ACP client capability only once it is implemented (`fs` follows its handlers; `terminal` is `false`).
@@ -56,7 +58,8 @@ sources: `docs/terms.md`.
     and other commands run within the turn and pass.
   - OpenCode never retries an `antigravity` turn: a retry is a turn the user did not send.
   - Not turns, and allowed: reading the quota with `agy usage --json` (no conversation, no quota spent), and a fork
-    continuing the user's own conversation with `session/fork` on that session's next own turn.
+    continuing the user's own conversation with `session/fork` on that session's next own turn, whole or cut after
+    one of its turns.
 - **An API key is different.** With `gemini-api-key` the FAQ's recommended path for third-party agents applies; these
   limits are about the subscription sign-in.
 

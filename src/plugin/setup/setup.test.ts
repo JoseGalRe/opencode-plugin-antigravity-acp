@@ -92,6 +92,7 @@ type SessionMessageStub = {
   type: string;
   text?: string;
   files?: Array<{ data: string; mime: string; name?: string; source: { type: string } }>;
+  native?: Record<string, unknown>;
 };
 
 type Harness = {
@@ -388,6 +389,10 @@ const SKILL_TOOL = {
     type: 'object',
   },
 } as const;
+
+function finishOf(parts: readonly StreamPart[]): unknown {
+  return parts.find((part) => part.type === 'finish')?.providerMetadata;
+}
 
 function textOf(parts: readonly StreamPart[]): string {
   return parts.map((part) => (part.type === 'text-delta' ? part.delta : '')).join('');
@@ -830,6 +835,52 @@ describe('setup', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
 
     expect(await answer('ses_dropped', 'show-fork')).toBe('forked from: none');
+  });
+
+  it('cuts the agy conversation after the last turn a fork kept, and starts anew when the cut splits a turn', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    async function partsOf(sessionID: string, text: string): Promise<StreamPart[]> {
+      const turn = await languageModelOf(harness)?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
+        headers: { [SESSION_HEADER]: sessionID },
+      });
+
+      return turn ? await collect(turn.stream) : [];
+    }
+
+    const first = finishOf(await partsOf('ses_parent', 'hello'));
+    const second = finishOf(await partsOf('ses_parent', 'again'));
+    const parentAgyId = (harness.storage.get('sessions') as Record<string, string>)['ses_parent'];
+
+    // What OpenCode keeps as each assistant message's `native`.
+    expect(first).toEqual({ antigravity: { sessionId: parentAgyId, messageId: 'step-1' } });
+    expect(second).toEqual({ antigravity: { sessionId: parentAgyId, messageId: 'step-3' } });
+
+    harness.setSessionMessages([
+      { id: 'u1', type: 'user', text: 'hello' },
+      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-1' } },
+      { id: 'u2', type: 'user', text: 'again' },
+      { id: 'a2a', type: 'assistant' },
+      { id: 'a2', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-3' } },
+    ]);
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_first', parentID: 'ses_parent', boundary: { type: 'before', messageID: 'u2' } },
+    });
+
+    harness.emitEvent({
+      type: 'session.forked',
+      data: { sessionID: 'ses_split', parentID: 'ses_parent', boundary: { type: 'through', messageID: 'a2a' } },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(textOf(await partsOf('ses_first', 'show-fork'))).toBe(`forked from: ${parentAgyId} at step-1`);
+    expect(textOf(await partsOf('ses_split', 'show-fork'))).toBe('forked from: none');
   });
 
   it('reads back the audio OpenCode refused from the stored message, and leaves the refusal when it cannot', async () => {

@@ -125,15 +125,22 @@ export type TurnRunner = {
    * @param sessionID The OpenCode session.
    * @param run Sends the prompt.
    * @param abortSignal The model call's abort signal: aborting it cancels the ACP turn.
+   * @param agySessionId The ACP session the turn runs in: the turn's last `finish` names it with the turn's
+   * `messageId`, so a fork can be cut after this turn. Omitted: the `finish` names nothing.
    *
    * @returns The model call's stream, which ends with the turn or when it parks.
    *
    * @example
    * ```ts
-   * const stream = await turns.start(sessionID, (onUpdate, signal) => session.prompt(blocks, onUpdate, signal), options.abortSignal);
+   * const stream = await turns.start(sessionID, (onUpdate, signal) => session.prompt(blocks, onUpdate, signal), options.abortSignal, session.id);
    * ```
    */
-  readonly start: (sessionID: string, run: RunTurn, abortSignal?: AbortSignal) => Promise<ReadableStream<StreamPart>>;
+  readonly start: (
+    sessionID: string,
+    run: RunTurn,
+    abortSignal?: AbortSignal,
+    agySessionId?: string,
+  ) => Promise<ReadableStream<StreamPart>>;
   /**
    * Continues the session's parked turn with the results of the tools OpenCode ran: answers the waiting MCP calls
    * (a call of the parked step with no result here is answered with an error) and streams the rest of the turn,

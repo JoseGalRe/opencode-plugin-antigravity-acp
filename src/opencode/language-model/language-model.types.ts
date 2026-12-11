@@ -1,4 +1,4 @@
-import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgyRuntime, AgySession, ForkSource, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { ModelScope } from '../models/models.types.ts';
 import type { HeldFile, StageFile } from '../prompt/prompt.types.ts';
 import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
@@ -91,19 +91,20 @@ export type LanguageModelContext = {
    */
   readonly savedSessionId?: (sessionID: string) => string | undefined;
   /**
-   * Looks up the ACP session to fork for an OpenCode session that was forked with its whole conversation and has no
-   * ACP session yet. When omitted or returning `undefined`, a new session is opened.
+   * Looks up the `agy` conversation to fork for a forked OpenCode session that has no ACP session yet: the parent's
+   * whole, or cut after the last `agy` turn the fork kept. When omitted or returning `undefined`, a new session is
+   * opened.
    *
    * @param sessionID The OpenCode session ID.
    *
-   * @returns The ACP session ID of the session it was forked from, or `undefined`.
+   * @returns The ACP session to fork and where to cut it, or `undefined`.
    *
    * @example
    * ```ts
    * forkSource: (sessionID) => pendingForks.get(sessionID),
    * ```
    */
-  readonly forkSource?: (sessionID: string) => string | undefined;
+  readonly forkSource?: (sessionID: string) => ForkSource | undefined;
   /**
    * Reads the audio and video files of the user's message being answered, as OpenCode stored them: OpenCode 2.5.0 does
    * not hand them to an `antigravity` model and sends its refusal instead. Called at most once per turn, and only when

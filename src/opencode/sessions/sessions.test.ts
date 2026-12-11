@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from './sessions.ts';
+import { forkPoint, forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from './sessions.ts';
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 describe('session mapping', () => {
@@ -52,6 +52,58 @@ describe('forksWholeConversation', () => {
     expect(forksWholeConversation(messages, { type: 'through', messageID: 'm2' })).toBe(false);
     expect(forksWholeConversation(messages, { type: 'before', messageID: 'm4' })).toBe(false);
     expect(forksWholeConversation(messages, { type: 'through', messageID: 'gone' })).toBe(false);
+  });
+});
+
+describe('forkPoint', () => {
+  const messages = [
+    { id: 'u1', type: 'user' },
+    { id: 'a1', type: 'assistant', native: { sessionId: 'agy-1', messageId: 'step-1' } },
+    { id: 's1', type: 'model-switched' },
+    { id: 'u2', type: 'user' },
+    { id: 'a2', type: 'assistant', native: { other: true } },
+    { id: 'u3', type: 'user' },
+    { id: 'a3a', type: 'assistant' },
+    { id: 'a3', type: 'assistant', native: { sessionId: 'agy-1', messageId: 'step-5' } },
+    { id: 'u4', type: 'user' },
+  ];
+
+  it('cuts after the last agy turn kept when the cut falls between turns', () => {
+    expect(forkPoint(messages, { type: 'through', messageID: 'a1' })).toEqual({ sessionId: 'agy-1', messageId: 'step-1' });
+    expect(forkPoint(messages, { type: 'before', messageID: 'u2' })).toEqual({ sessionId: 'agy-1', messageId: 'step-1' });
+
+    // Another provider's answer is not in agy's conversation: the cut goes after the agy turn before it.
+    expect(forkPoint(messages, { type: 'before', messageID: 'u3' })).toEqual({ sessionId: 'agy-1', messageId: 'step-1' });
+    expect(forkPoint(messages, { type: 'through', messageID: 'a3' })).toEqual({ sessionId: 'agy-1', messageId: 'step-5' });
+  });
+
+  it('gives none when the cut splits a turn, keeps no agy turn, takes everything, or is unknown', () => {
+    expect(forkPoint(messages, { type: 'through', messageID: 'a3a' })).toBeUndefined();
+    expect(forkPoint(messages, { type: 'through', messageID: 'u3' })).toBeUndefined();
+    expect(forkPoint(messages, { type: 'before', messageID: 'u1' })).toBeUndefined();
+    expect(forkPoint(messages, { type: 'through', messageID: 'u4' })).toBeUndefined();
+    expect(forkPoint(messages, { type: 'through', messageID: 'gone' })).toBeUndefined();
+    expect(
+      forkPoint(
+        [
+          { id: 'a', type: 'assistant', native: null },
+          { id: 'u', type: 'user' },
+        ],
+        { type: 'through', messageID: 'a' },
+      ),
+    ).toBeUndefined();
+    expect(
+      forkPoint(
+        [
+          { id: 'a', type: 'assistant', native: { sessionId: '', messageId: 'step-1' } },
+          { id: 'u', type: 'user' },
+        ],
+        {
+          type: 'through',
+          messageID: 'a',
+        },
+      ),
+    ).toBeUndefined();
   });
 });
 

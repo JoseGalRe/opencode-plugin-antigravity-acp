@@ -7,7 +7,10 @@
 // started with in `initialize`, and the options set on a session in its answer. Like agy 1.5.27 it advertises
 // `promptCapabilities.audio`, `sessionCapabilities.fork` and `_meta.antigravity.systemPrompt.append` (none of them
 // with `FAKE_AGY_NO_APPEND=1`); `session/fork` copies a session's options and appends, and a prompt containing
-// `show-fork` answers with the session it was forked from (`forked from: none`); a prompt containing `show-append` answers
+// `show-fork` answers with the session it was forked from (`forked from: none`). Like agy 1.5.28, message chunks carry
+// `messageId` `step-<n>` (a session's turns answer as `step-1`, `step-3`, …), and `session/fork` with
+// `_meta.jetbrains.air.fork.messageId` cuts the copy after that step (`forked from: <id> at step-1`), rejecting an
+// unknown one with -32602; a prompt containing `show-append` answers
 // with every append `session/new` and `session/resume` carried for the session in this process (`append: none`), and
 // one containing `show-tools` with what its MCP servers listed (`tools: mcp_<server>_<tool>: <description> || …`).
 //
@@ -30,6 +33,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { Readable, Writable } from 'node:stream';
 
+import { RequestError } from '@agentclientprotocol/sdk';
 import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable';
 
 import type {
@@ -124,6 +128,37 @@ const mcp = new Map<string, McpClient[]>();
 const appends = new Map<string, string[]>();
 const forks = new Map<string, string>();
 const prompts = new Map<string, AbortController>();
+
+// Like agy 1.5.28, the steps of each session's conversation: a turn's message chunks carry `step-<n>`, its last step.
+const steps = new Map<string, number>();
+
+function stamped(sessionId: string, value: SessionUpdate): SessionUpdate {
+  return value.sessionUpdate === 'agent_message_chunk' || value.sessionUpdate === 'agent_thought_chunk'
+    ? { ...value, messageId: `step-${steps.get(sessionId) ?? 0}` }
+    : value;
+}
+
+function field(value: unknown, key: string): unknown {
+  return value !== null && typeof value === 'object' ? Reflect.get(value, key) : undefined;
+}
+
+// The step a fork is cut after, from `_meta.jetbrains.air.fork.messageId`: `undefined` copies the whole conversation.
+function forkCut(sessionId: string, meta: unknown): number | undefined {
+  const messageId = field(field(field(field(meta, 'jetbrains'), 'air'), 'fork'), 'messageId');
+
+  if (messageId === undefined || messageId === '') {
+    return undefined;
+  }
+
+  const step = typeof messageId === 'string' ? /^step-(\d+)$/.exec(messageId) : null;
+  const cut = step ? Number(step[1]) : Number.NaN;
+
+  if (!(cut >= 1 && cut <= (steps.get(sessionId) ?? 0))) {
+    throw RequestError.invalidParams({ messageId }, 'unknown fork messageId');
+  }
+
+  return cut;
+}
 
 let sessions = 0;
 
@@ -335,11 +370,14 @@ agent()
       throw new Error(`Failed to read session ${params.sessionId}`);
     }
 
+    const cut = forkCut(params.sessionId, params._meta);
+
     sessions += 1;
 
     const sessionId = `fake-session-${process.pid}-${sessions}`;
 
-    forks.set(sessionId, params.sessionId);
+    forks.set(sessionId, cut === undefined ? params.sessionId : `${params.sessionId} at step-${cut}`);
+    steps.set(sessionId, cut ?? steps.get(params.sessionId) ?? 0);
     options.set(sessionId, new Map(options.get(params.sessionId) ?? [['model', 'gemini-4-neon']]));
     appends.set(sessionId, [...(appends.get(params.sessionId) ?? [])]);
     sessionInfo.set(sessionId, { cwd: params.cwd });
@@ -367,7 +405,10 @@ agent()
     const text = params.prompt.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`)).join(' ');
     const selected = Object.fromEntries(options.get(sessionId) ?? []);
 
-    const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: value });
+    // The user's message is one step, the answer the next.
+    steps.set(sessionId, (steps.get(sessionId) ?? -1) + 2);
+
+    const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: stamped(sessionId, value) });
 
     // The session this one was forked from in this process, if any.
     if (text.includes('show-fork')) {
@@ -528,7 +569,7 @@ async function callOpenCode(
   cancelled: AbortSignal,
   client: AcpClient,
 ): Promise<{ stopReason: 'end_turn' | 'cancelled' }> {
-  const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: value });
+  const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: stamped(sessionId, value) });
   const name = text.includes('disambiguated') ? `mcp_opencode_b4823f84_${tool}` : `mcp_opencode_${tool}`;
 
   const toolCall = {

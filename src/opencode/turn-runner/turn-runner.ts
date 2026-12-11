@@ -254,7 +254,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
 
   return {
     close,
-    start: async (sessionID, run, abortSignal) => {
+    start: async (sessionID, run, abortSignal, agySessionId) => {
       await close(sessionID, abortSignal);
 
       const { promise: done, resolve } = Promise.withResolvers<void>();
@@ -262,7 +262,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
 
       const turn: LiveTurn = {
         sessionID,
-        translator: createTurnTranslator((name) => isBridgedToolName(name, bridged)),
+        translator: createTurnTranslator((name) => isBridgedToolName(name, bridged), agySessionId),
         controller: new AbortController(),
         pending: new Map(),
         issued: new Set(),

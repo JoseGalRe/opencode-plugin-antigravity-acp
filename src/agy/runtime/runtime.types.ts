@@ -222,10 +222,10 @@ export type AgyRuntime = {
    * @param registry Reads OpenCode's tool registry for the Code Mode catalog in `execute`'s description; every call
    * records it for the session, and it is called each time the bridge's MCP server lists the session's tools, at most
    * 2 s waited for. Omitted: the catalog leaves out the groups.
-   * @param forkFrom The ACP session of the OpenCode session this one was forked from, when OpenCode copied its whole
-   * conversation: with no session to resume, the new one starts as a `session/fork` of it (when `agy` offers
-   * `sessionCapabilities.fork`), keeping its history and appended system prompt text. A failed fork opens a new
-   * session. Omitted: a new session.
+   * @param forkFrom Where the OpenCode session this one was forked from leaves off in `agy`: with no session to
+   * resume, the new one starts as a `session/fork` of it (when `agy` offers `sessionCapabilities.fork`), keeping its
+   * history, cut after `messageId`'s turn when given, and its appended system prompt text. A failed fork, such as one
+   * whose `messageId` `agy` does not know, opens a new session. Omitted: a new session.
    *
    * @returns The ACP session.
    *
@@ -241,7 +241,7 @@ export type AgyRuntime = {
     resumeId?: string,
     tools?: readonly BridgeTool[],
     registry?: ToolRegistry,
-    forkFrom?: string,
+    forkFrom?: ForkSource,
   ) => Promise<AgySession>;
   /**
    * The ACP session of an OpenCode session, only when one was already opened in the current `agy` process. Unlike
@@ -321,6 +321,21 @@ export type AgyConnection = {
    * The initialized ACP client on the process's stdio.
    */
   readonly client: AgyClient;
+};
+
+/**
+ * The `agy` conversation a forked OpenCode session continues: an ACP session, whole or cut after one of its turns.
+ */
+export type ForkSource = {
+  /**
+   * The ACP session to fork; `agy` forks closed sessions too.
+   */
+  readonly sessionId: string;
+  /**
+   * The `messageId` of a message chunk of the last turn to keep (`step-3`, agy 1.5.28), sent as
+   * `_meta.jetbrains.air.fork.messageId`; `undefined` keeps the whole conversation.
+   */
+  readonly messageId?: string;
 };
 
 /**

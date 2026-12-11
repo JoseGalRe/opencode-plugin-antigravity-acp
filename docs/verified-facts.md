@@ -49,8 +49,14 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   read a code word printed in it; about 11k input tokens on `gemini-4-hydrogen`). Media over 20 MB is refused before
   the turn with `-32602` (`media exceeds 20MB limit`), and so is an `audio` block whose `data` is not base64.
 - `session/fork` (1.5.27, 2026-12-09) works on a session already closed: the new session keeps the source's history,
-  its model and its `_meta.antigravity.systemPrompt.append` text. No session cursors were announced, so only whole
-  conversations fork.
+  its model and its `_meta.antigravity.systemPrompt.append` text. 1.5.27 forks only whole conversations.
+- 1.5.28 (2026-12-10) cuts a fork after a turn (two turns on `gemini-4-neon`, `thought_level` `low`).
+  `agent_message_chunk` and `agent_thought_chunk` carry `messageId`, the conversation step: a session's first answer
+  is `step-1`, the second `step-3` (the user's messages are the steps in between). `session/fork` with
+  `_meta: { jetbrains: { air: { fork: { messageId: 'step-1' } } } }` keeps the turns up to that one: the fork
+  remembered the first turn's code word and not the second's. An unknown `messageId` (`nope`) fails with `-32602`;
+  an empty one forks the whole conversation. A fork's later steps keep counting from the cut. `initialize` announces
+  none of it.
 
 ### The process
 
@@ -199,6 +205,15 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   `mcp_opencode_execute` as callable. `POST /api/session/{id}/fork` with `{}` (the whole session) reached the plugin as a
   `session.forked` whose cut `forksWholeConversation` took as whole, and the fork's first turn named the PDF's text
   without it.
+
+### End to end with OpenCode 2.5.1 and agy 1.5.28 (2026-12-10)
+
+- A `finish` part's `providerMetadata.antigravity` is kept as the assistant message's `native` (what
+  `ctx.session.context` returns), and a fork copies it; a `text-end`'s or `reasoning-end`'s goes to that content
+  part's `native`, and a `text-start`'s is dropped.
+- `POST /api/session/{id}/fork` takes `{ "before": "<message ID>" }` (or `{}` for the whole session); `session.forked`
+  then reports `boundary: { type: 'before', messageID }`. Two turns on `gemini-4-neon` (code words ALPHA, then BRAVO),
+  forked before the second user message: the fork's first turn remembered only ALPHA.
 
 ### Testing against OpenCode
 

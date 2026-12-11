@@ -105,8 +105,10 @@ Every option is optional.
   OpenCode stored it and sends that to `agy`. In OpenChamber this does not work yet: it replaces audio and video with
   a note naming the saved file before OpenCode sees them, and `agy` cannot open them from there.
 - **Forks keep the conversation.** Forking a whole `antigravity` session in OpenCode continues `agy`'s conversation in
-  the fork (`agy` 1.5.23 or later). A fork cut at an earlier message starts a new `agy` conversation: `agy` can only
-  fork whole conversations.
+  the fork (`agy` 1.5.23 or later). With `agy` 1.5.28 or later, so does a fork cut at an earlier message, between two
+  turns: the fork's `agy` conversation stops after the last turn it kept. That works for turns answered by this
+  version of the plugin or later, which records where each turn ends. A cut inside a turn (between a message and its
+  answer), an older `agy`, or turns from an older plugin start a new `agy` conversation.
 - **Skills work; background commands are refused.** Your Antigravity skills and `agy`'s other slash commands
   (`/plan`, `/compact`) run as usual. A message that starts with a command that runs outside your turn (`/schedule`,
   `/goal`, `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) gets an error instead; write the

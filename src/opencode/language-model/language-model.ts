@@ -101,7 +101,7 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       return response;
     };
 
-    const stream = await context.runtime.turns.start(sessionID, run, options.abortSignal);
+    const stream = await context.runtime.turns.start(sessionID, run, options.abortSignal, session.id);
 
     return { stream };
   }

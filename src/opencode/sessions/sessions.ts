@@ -1,7 +1,7 @@
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 import type { HeldFile } from '../prompt/prompt.types.ts';
-import type { ForkBoundary, SessionMessageRef, StoredMessage } from './sessions.types.ts';
+import type { AgyTurnRef, ForkBoundary, SessionMessageRef, StoredMessage } from './sessions.types.ts';
 
 /**
  * Reads a saved OpenCode-to-ACP session mapping from plugin storage, ignoring malformed entries.
@@ -49,8 +49,8 @@ export function rememberSession(sessions: Map<string, string>, sessionID: string
 
 /**
  * Whether a fork copied its parent's whole conversation: no user or assistant message of the parent comes after the
- * cut. `agy` forks only whole conversations (agy 1.5.27 announces no cursors), so only such a fork can continue the
- * parent's `agy` conversation; one cut earlier would bring back turns the user left out.
+ * cut. Such a fork continues the parent's `agy` conversation whole; one cut earlier needs a `forkPoint`, or it would
+ * bring back turns the user left out.
  *
  * @param messages The parent's messages in order, as `ctx.session.context` returns them.
  * @param boundary Where OpenCode cut the copy.
@@ -67,6 +67,56 @@ export function forksWholeConversation(messages: readonly SessionMessageRef[], b
   const left = messages.slice(boundary.type === 'through' ? index + 1 : index);
 
   return !left.some((message) => message.type === 'user' || message.type === 'assistant');
+}
+
+/**
+ * Where to cut `agy`'s conversation for a fork that left out the parent's later turns. The cut must fall between
+ * turns: the first user or assistant message left out is a user message, so no turn is split. The fork then
+ * continues from the last kept assistant message whose `native` is an `AgyTurnRef`, the end of the last `agy` turn it
+ * kept.
+ *
+ * @param messages The parent's messages in order, as `ctx.session.context` returns them.
+ * @param boundary Where OpenCode cut the copy.
+ *
+ * @returns The turn to cut after; `undefined` when the copy is whole, splits a turn, keeps no `agy` turn, or the cut is
+ * not among `messages`.
+ */
+export function forkPoint(messages: readonly SessionMessageRef[], boundary: ForkBoundary): AgyTurnRef | undefined {
+  const index = messages.findIndex((message) => message.id === boundary.messageID);
+
+  if (index === -1) {
+    return undefined;
+  }
+
+  const cut = boundary.type === 'through' ? index + 1 : index;
+  const next = messages.slice(cut).find((message) => message.type === 'user' || message.type === 'assistant');
+
+  if (next?.type !== 'user') {
+    return undefined;
+  }
+
+  for (const message of messages.slice(0, cut).toReversed()) {
+    const ref = message.type === 'assistant' ? toTurnRef(message.native) : undefined;
+
+    if (ref) {
+      return ref;
+    }
+  }
+
+  return undefined;
+}
+
+function toTurnRef(value: unknown): AgyTurnRef | undefined {
+  if (value === null || typeof value !== 'object') {
+    return undefined;
+  }
+
+  const sessionId: unknown = Reflect.get(value, 'sessionId');
+  const messageId: unknown = Reflect.get(value, 'messageId');
+
+  return typeof sessionId === 'string' && sessionId.length > 0 && typeof messageId === 'string' && messageId.length > 0
+    ? { sessionId, messageId }
+    : undefined;
 }
 
 /**

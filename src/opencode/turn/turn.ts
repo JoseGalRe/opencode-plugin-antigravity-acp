@@ -1,6 +1,16 @@
+import { PROVIDER_ID } from '../models/models.types.ts';
+
 import type { FinishReason, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
+import type { AgyTurnRef } from '../sessions/sessions.types.ts';
 import type { BlockKind, FinishUsage, OpenBlock, ToolResult, ToolState, TurnTranslator, TurnUsage } from './turn.types.ts';
-import type { PromptResponse, StopReason, ToolCall, ToolCallContent, ToolCallUpdate } from '@agentclientprotocol/sdk';
+import type {
+  PromptResponse,
+  SessionUpdate,
+  StopReason,
+  ToolCall,
+  ToolCallContent,
+  ToolCallUpdate,
+} from '@agentclientprotocol/sdk';
 
 const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
   end_turn: 'stop',
@@ -15,10 +25,15 @@ const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
  *
  * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`); those are not
  * streamed. By default none is.
+ * @param agySessionId The ACP session the turn runs in: with it, `finish` names where the turn ends in `agy`'s
+ * conversation. Without it, `finish` names nothing.
  *
  * @returns A translator with no open block and no tool calls.
  */
-export function createTurnTranslator(isBridged: (name: string | null | undefined) => boolean = () => false): TurnTranslator {
+export function createTurnTranslator(
+  isBridged: (name: string | null | undefined) => boolean = () => false,
+  agySessionId?: string,
+): TurnTranslator {
   const tools = new Map<string, ToolState>();
 
   // `agy`'s calls to the bridge: OpenCode shows the tool call it runs itself, so they are not streamed.
@@ -27,6 +42,21 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
   let open: OpenBlock | undefined;
   let blocks = 0;
   let contextTokens: number | undefined;
+
+  // The `messageId` of the turn's latest message chunk (`step-3`, agy 1.5.28): a fork cut there keeps this turn.
+  let messageId: string | undefined;
+
+  function learnMessageId(update: SessionUpdate): void {
+    const value: unknown = 'messageId' in update ? update.messageId : undefined;
+
+    if (typeof value === 'string' && value.length > 0) {
+      messageId = value;
+    }
+  }
+
+  function turnEnd(): AgyTurnRef | undefined {
+    return agySessionId !== undefined && messageId !== undefined ? { sessionId: agySessionId, messageId } : undefined;
+  }
 
   function close(): StreamPart[] {
     if (!open) {
@@ -100,10 +130,14 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
     update: (update) => {
       switch (update.sessionUpdate) {
         case 'agent_message_chunk': {
+          learnMessageId(update);
+
           return update.content.type === 'text' ? delta('text', update.content.text) : [];
         }
 
         case 'agent_thought_chunk': {
+          learnMessageId(update);
+
           return update.content.type === 'text' ? delta('reasoning', update.content.text) : [];
         }
 
@@ -162,10 +196,13 @@ export function createTurnTranslator(isBridged: (name: string | null | undefined
         parts.push(...toolResult(toolCallId, { output: `Not finished: the turn ended (${response.stopReason}).` }, true));
       }
 
+      const end = turnEnd();
+
       parts.push({
         type: 'finish',
         finishReason: { unified: FINISH_REASONS[response.stopReason], raw: response.stopReason },
         usage: usageOf(readTurnUsage(response), contextTokens),
+        ...(end === undefined ? {} : { providerMetadata: { [PROVIDER_ID]: { ...end } } }),
       });
 
       return parts;

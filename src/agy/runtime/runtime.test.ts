@@ -93,14 +93,31 @@ describe('createAgyRuntime edge cases', () => {
     const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
 
     const parent = await agy.session('ses_parent', DIRECTORY, refuse);
-    const child = await agy.session('ses_child', DIRECTORY, refuse, undefined, [], undefined, parent.id);
+    const child = await agy.session('ses_child', DIRECTORY, refuse, undefined, [], undefined, { sessionId: parent.id });
 
     expect(await answerOf(child, 'show-fork')).toBe(`forked from: ${parent.id}`);
 
-    const lost = await agy.session('ses_lost', DIRECTORY, refuse, undefined, [], undefined, 'gone-1');
+    // Cut after the parent's first turn (`step-1`).
+    await answerOf(parent, 'hello');
+
+    const cut = await agy.session('ses_cut', DIRECTORY, refuse, undefined, [], undefined, {
+      sessionId: parent.id,
+      messageId: 'step-1',
+    });
+
+    expect(await answerOf(cut, 'show-fork')).toBe(`forked from: ${parent.id} at step-1`);
+
+    const unknown = await agy.session('ses_unknown', DIRECTORY, refuse, undefined, [], undefined, {
+      sessionId: parent.id,
+      messageId: 'step-9',
+    });
+
+    expect(await answerOf(unknown, 'show-fork')).toBe('forked from: none');
+
+    const lost = await agy.session('ses_lost', DIRECTORY, refuse, undefined, [], undefined, { sessionId: 'gone-1' });
 
     expect(await answerOf(lost, 'show-fork')).toBe('forked from: none');
-    expect(logs).toContain('could not fork agy session; starting a new one');
+    expect(logs.filter((line) => line === 'could not fork agy session; starting a new one')).toHaveLength(2);
 
     const older = createAgyRuntime({
       process: {
@@ -114,7 +131,7 @@ describe('createAgyRuntime edge cases', () => {
     });
 
     try {
-      const unforked = await older.session('ses_old', DIRECTORY, refuse, undefined, [], undefined, parent.id);
+      const unforked = await older.session('ses_old', DIRECTORY, refuse, undefined, [], undefined, { sessionId: parent.id });
 
       expect(await answerOf(unforked, 'show-fork')).toBe('forked from: none');
     } finally {
