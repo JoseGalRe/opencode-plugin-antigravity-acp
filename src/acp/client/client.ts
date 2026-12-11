@@ -4,6 +4,7 @@ import { AGY_ERRORS, CLIENT_INFO } from './client.types.ts';
 
 import type { AgyClient, AgyClientHandlers, AgyErrorKind } from './client.types.ts';
 import type {
+  CreateElicitationResponse,
   InitializeResponse,
   PromptRequest,
   PromptResponse,
@@ -15,6 +16,10 @@ const CANCELLED: RequestPermissionResponse = {
   outcome: {
     outcome: 'cancelled',
   },
+};
+
+const ELICITATION_CANCELLED: CreateElicitationResponse = {
+  action: 'cancel',
 };
 
 /**
@@ -77,7 +82,26 @@ export async function connectAgyClient(stream: Stream, handlers: AgyClientHandle
       return Promise.race([handlers.requestPermission(params, cancelled), whenCancelled]);
     });
 
-  const { fileSystem } = handlers;
+  const { elicit, fileSystem } = handlers;
+
+  if (elicit) {
+    app.onRequest('elicitation/create', async ({ params, signal }) => {
+      // A form tied to a session (`agy`'s questions are) follows that session's turn; a request-scoped one does not.
+      const sessionId: unknown = 'sessionId' in params ? params.sessionId : undefined;
+      const turn = typeof sessionId === 'string' ? turnSignals.get(sessionId) : undefined;
+      const cancelled = turn ? AbortSignal.any([signal, turn]) : signal;
+
+      if (cancelled.aborted) {
+        return ELICITATION_CANCELLED;
+      }
+
+      const whenCancelled = new Promise<CreateElicitationResponse>((resolve) => {
+        cancelled.addEventListener('abort', () => resolve(ELICITATION_CANCELLED), { once: true });
+      });
+
+      return Promise.race([elicit(params, cancelled), whenCancelled]);
+    });
+  }
 
   if (fileSystem) {
     app
@@ -100,6 +124,7 @@ export async function connectAgyClient(stream: Stream, handlers: AgyClientHandle
           writeTextFile: fileSystem !== undefined,
         },
         terminal: false,
+        ...(elicit ? { elicitation: { form: {} } } : {}),
       },
       clientInfo: CLIENT_INFO,
     });

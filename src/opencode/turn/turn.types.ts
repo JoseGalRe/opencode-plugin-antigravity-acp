@@ -52,6 +52,22 @@ export type TurnTranslator = {
    */
   readonly bridgeCall: (toolCallId: string, toolName: string, input: string) => StreamPart[];
   /**
+   * Hands one of `agy`'s own tool calls over to OpenCode, which now runs it in its place (`agy`'s `ask_question`
+   * becomes OpenCode's `question`): a call already streamed is settled with a result that says so, so the model call
+   * can park; a call not seen yet is never streamed. Its later updates are dropped either way. Calling it again for
+   * the same call adds nothing.
+   *
+   * @param toolCallId `agy`'s ID for the call.
+   *
+   * @returns The parts to stream: the call's result, or none.
+   *
+   * @example
+   * ```ts
+   * emit(translator.handOver('call_444137294219377437'));
+   * ```
+   */
+  readonly handOver: (toolCallId: string) => StreamPart[];
+  /**
    * Ends the current model call while the turn waits for OpenCode to run bridged tools: closes the open block and
    * adds a `finish` with `tool-calls`. The turn goes on in the next model call; `finish` still ends it.
    *

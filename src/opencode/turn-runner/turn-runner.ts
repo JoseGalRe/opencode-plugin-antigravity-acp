@@ -366,6 +366,11 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       turn.issued.add(toolCallId);
       turn.pending.set(toolCallId, call);
       call.signal.addEventListener('abort', onCut, { once: true });
+
+      if (call.replaces !== undefined) {
+        emit(turn, turn.translator.handOver(call.replaces));
+      }
+
       emit(turn, turn.translator.bridgeCall(toolCallId, call.name, JSON.stringify(call.arguments)));
 
       if (turn.sink) {

@@ -28,6 +28,13 @@
 // token, and this process's environment.
 // `session/cancel` during a call cancels it and ends the turn.
 //
+// A prompt containing `ask-question` uses agy's own `ask_question` like agy 1.5.29: a `tool_call` named `ask_question`,
+// then, when the client advertised `elicitation.form`, an `elicitation/create` form of two fields (a single choice A/B
+// and a multi-select Red/Green/Blue, each with its `_other`) and the answer `answer: <JSON>`; without the capability,
+// or when the client answers with an error, `asked in chat`. `ask-question:<JSON>` asks that schema instead;
+// `request-scoped` sends the form with a `requestId` instead of the session; `no-tool-call` sends it without a
+// `toolCallId` and reports no `tool_call`, as a form not tied to a tool would.
+//
 // Started as `usage --json` it prints the account's quota like agy 1.5.27 and exits instead. `FAKE_AGY_USAGE` changes
 // the answer: `api-key` answers as agy does with a Gemini API key (status `ERROR`, exit code 2), `fail` writes an error
 // to stderr and exits 1, `text` prints something that is not JSON, `empty` prints nothing.
@@ -39,6 +46,9 @@ import { RequestError } from '@agentclientprotocol/sdk';
 import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk/unstable';
 
 import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
+  ElicitationSchema,
   McpServer,
   RequestPermissionRequest,
   RequestPermissionResponse,
@@ -49,7 +59,10 @@ import type { ChildProcess } from 'node:child_process';
 
 type AcpClient = {
   notify: (method: 'session/update', params: SessionNotification) => Promise<void>;
-  request: (method: 'session/request_permission', params: RequestPermissionRequest) => Promise<RequestPermissionResponse>;
+  request: {
+    (method: 'session/request_permission', params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
+    (method: 'elicitation/create', params: CreateElicitationRequest): Promise<CreateElicitationResponse>;
+  };
 };
 
 type McpClient = {
@@ -176,6 +189,86 @@ function forkCut(sessionId: string, meta: unknown): number | undefined {
 
 let sessions = 0;
 
+// Whether the client advertised form elicitation in `initialize`.
+let elicitation = false;
+
+// The form `ask-question` asks, shaped like agy 1.5.29's.
+const QUESTION_SCHEMA: ElicitationSchema = {
+  type: 'object',
+  properties: {
+    q1: {
+      type: 'string',
+      title: 'Pick a letter',
+      oneOf: [
+        { const: '1', title: 'A' },
+        { const: '2', title: 'B' },
+      ],
+    },
+    q1_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Pick a letter' },
+    q2: {
+      type: 'array',
+      title: 'Pick colors',
+      items: {
+        anyOf: [
+          { const: '1', title: 'Red' },
+          { const: '2', title: 'Green' },
+          { const: '3', title: 'Blue' },
+        ],
+      },
+    },
+    q2_other: { type: 'string', title: 'Other', description: 'Optional free-form answer to: Pick colors' },
+  },
+};
+
+async function askQuestion(
+  sessionId: string,
+  schema: ElicitationSchema,
+  update: (value: SessionUpdate) => Promise<void>,
+  client: AcpClient,
+  text: string,
+): Promise<{ stopReason: 'end_turn' }> {
+  const toolCallId = `ask-${sessionId}`;
+
+  const tied = !text.includes('no-tool-call');
+
+  if (tied) {
+    await update({
+      sessionUpdate: 'tool_call',
+      toolCallId,
+      name: 'ask_question',
+      title: 'Run ask_question',
+      kind: 'other',
+      status: 'in_progress',
+      rawInput: { questions: [] },
+    });
+  }
+
+  let answer = 'asked in chat';
+
+  if (elicitation) {
+    try {
+      const response = await client.request('elicitation/create', {
+        ...(text.includes('request-scoped') ? { requestId: 1 } : { sessionId }),
+        ...(tied ? { toolCallId } : {}),
+        mode: 'form',
+        message: 'The agent has a question.',
+        requestedSchema: schema,
+      });
+
+      answer = `answer: ${JSON.stringify(response)}`;
+      if (tied) {
+        await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' });
+      }
+    } catch {
+      // agy asks in the chat when the client refuses the form.
+    }
+  }
+
+  await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: answer } });
+
+  return { stopReason: 'end_turn' };
+}
+
 function startMcp(server: McpServer, env: Record<string, string | undefined>): McpClient {
   const stdio = server as { name: string; command: string; args: string[] };
   const child = spawn(stdio.command, stdio.args, { env, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -292,21 +385,25 @@ function configOptions() {
 }
 
 agent()
-  .onRequest('initialize', () => ({
-    protocolVersion: PROTOCOL_VERSION,
-    // Like agy 1.5.27, unless the test turns it off: then like an agy older than 1.5.20.
-    ...(process.env['FAKE_AGY_NO_APPEND'] === '1'
-      ? {}
-      : {
-          agentCapabilities: {
-            promptCapabilities: { image: true, audio: true, embeddedContext: true },
-            sessionCapabilities: { fork: {} },
-            _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
-          },
-        }),
-    agentInfo: { name: 'Fake ACP Server', version: '0.0.0' },
-    _meta: { args: process.argv.slice(2), cwd: process.cwd() },
-  }))
+  .onRequest('initialize', ({ params }) => {
+    elicitation = params.clientCapabilities?.elicitation?.form != null;
+
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      // Like agy 1.5.27, unless the test turns it off: then like an agy older than 1.5.20.
+      ...(process.env['FAKE_AGY_NO_APPEND'] === '1'
+        ? {}
+        : {
+            agentCapabilities: {
+              promptCapabilities: { image: true, audio: true, embeddedContext: true },
+              sessionCapabilities: { fork: {} },
+              _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
+            },
+          }),
+      agentInfo: { name: 'Fake ACP Server', version: '0.0.0' },
+      _meta: { args: process.argv.slice(2), cwd: process.cwd() },
+    };
+  })
   .onRequest('session/new', ({ params, client }) => {
     sessions += 1;
 
@@ -485,6 +582,12 @@ agent()
     }
 
     await update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Thinking.' } });
+
+    const asked = /ask-question(?::(\{.*\}))?/s.exec(text);
+
+    if (asked) {
+      return askQuestion(sessionId, asked[1] ? JSON.parse(asked[1]) : QUESTION_SCHEMA, update, client, text);
+    }
 
     const bridged = /use-opencode:(\S+)(?:\s+(\{.*\}))?/s.exec(text);
 

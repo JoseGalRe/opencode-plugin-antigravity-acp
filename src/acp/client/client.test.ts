@@ -5,7 +5,13 @@ import { agyErrorKind, connectAgyClient } from './client.ts';
 import { CLIENT_INFO } from './client.types.ts';
 
 import type { AgyClientHandlers } from './client.types.ts';
-import type { InitializeRequest, RequestPermissionResponse, SessionNotification, Stream } from '@agentclientprotocol/sdk';
+import type {
+  CreateElicitationResponse,
+  InitializeRequest,
+  RequestPermissionResponse,
+  SessionNotification,
+  Stream,
+} from '@agentclientprotocol/sdk';
 
 /**
  * Two ndjson streams joined back to back, as `agy acp`'s stdio would be.
@@ -271,6 +277,111 @@ describe('connectAgyClient', () => {
     await expect(cancelled.promise).resolves.toBe('s1');
 
     expect(outcomes).toEqual([{ outcome: { outcome: 'cancelled' } }]);
+
+    acp.close();
+  });
+
+  it('advertises form elicitation and answers forms, of a session or of a request, through the elicit handler', async () => {
+    const { clientSide, agentSide } = streamPair();
+
+    const outcomes: CreateElicitationResponse[] = [];
+
+    let capabilities: InitializeRequest['clientCapabilities'];
+
+    agent()
+      .onRequest('initialize', ({ params }) => {
+        capabilities = params.clientCapabilities;
+        return { protocolVersion: PROTOCOL_VERSION };
+      })
+      .onRequest('session/new', () => ({ sessionId: 's1' }))
+      .onRequest('session/prompt', async ({ params, client }) => {
+        const requestedSchema = { type: 'object', properties: {} } as const;
+
+        outcomes.push(
+          await client.request('elicitation/create', {
+            sessionId: params.sessionId,
+            toolCallId: 't1',
+            mode: 'form',
+            message: 'Pick a letter',
+            requestedSchema,
+          }),
+          await client.request('elicitation/create', { requestId: 7, mode: 'form', message: 'Your name', requestedSchema }),
+        );
+
+        return { stopReason: 'end_turn' };
+      })
+      .connect(agentSide);
+
+    const acp = await connectAgyClient(
+      clientSide,
+      handlers({ elicit: (request) => Promise.resolve({ action: 'accept', content: { asked: request.message } }) }),
+    );
+
+    const { sessionId } = await acp.newSession({ cwd: '/repo', mcpServers: [] });
+
+    await acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'ask' }] });
+
+    expect(capabilities?.elicitation).toEqual({ form: {} });
+
+    expect(outcomes).toEqual([
+      { action: 'accept', content: { asked: 'Pick a letter' } },
+      { action: 'accept', content: { asked: 'Your name' } },
+    ]);
+
+    acp.close();
+  });
+
+  it('answers cancel for a form of a cancelled turn, pending or asked after the cancellation', async () => {
+    const { clientSide, agentSide } = streamPair();
+
+    const cancelled = deferred<string>();
+    const asked = deferred<undefined>();
+    const outcomes: CreateElicitationResponse[] = [];
+
+    agent()
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+      .onRequest('session/new', () => ({ sessionId: 's1' }))
+      .onNotification('session/cancel', ({ params }) => {
+        cancelled.resolve(params.sessionId);
+      })
+      .onRequest('session/prompt', async ({ params, client }) => {
+        const form = {
+          sessionId: params.sessionId,
+          mode: 'form',
+          message: 'Pick a letter',
+          requestedSchema: { type: 'object', properties: {} },
+        } as const;
+
+        outcomes.push(await client.request('elicitation/create', form));
+        await cancelled.promise;
+        outcomes.push(await client.request('elicitation/create', form));
+
+        return { stopReason: 'cancelled' };
+      })
+      .connect(agentSide);
+
+    const acp = await connectAgyClient(
+      clientSide,
+      handlers({
+        // Never answers on its own: only the cancellation can.
+        elicit: () => {
+          asked.resolve(undefined);
+          return new Promise(() => {});
+        },
+      }),
+    );
+
+    const { sessionId } = await acp.newSession({ cwd: '/repo', mcpServers: [] });
+
+    const turn = new AbortController();
+    const response = acp.prompt({ sessionId, prompt: [{ type: 'text', text: 'ask' }] }, turn.signal);
+
+    await asked.promise;
+    turn.abort();
+
+    await expect(response).resolves.toEqual({ stopReason: 'cancelled' });
+
+    expect(outcomes).toEqual([{ action: 'cancel' }, { action: 'cancel' }]);
 
     acp.close();
   });

@@ -50,7 +50,7 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
   (`agentCapabilities._meta.antigravity.systemPrompt.append`). By default `TOOLS_RULES` in `src/opencode/tools/`,
   the same fixed text for every session: the opening (prefer these tools only where `agy` has no equivalent, keep its
   own for files, search, commands and the web; `execute`'s description lists what its code reaches) and the closing
-  (agents only on request, no background or automated runs, plain-text questions given the 3-minute limit). Never on
+  (agents only on request, no background or automated runs, questions through `agy`'s own `ask_question`, given the 3-minute limit). Never on
   `session/resume` or `session/load` (the session keeps the text, and resending adds a copy), never for the catalog
   read, never without the bridge.
 - **The Code Mode catalog**, added after a blank line to the bridged `execute`'s description in `tools/list`
@@ -71,6 +71,21 @@ prompt, instructions or conversation; MCP server `instructions` do not reach the
 steering. Why mixed: the appended text is frozen at `session/new`, so a catalog there would miss tools that register
 late (22 at setup, 55 after 20 s); the rules never change, and both channels reach the model whole (see
 `docs/verified-facts.md`).
+
+## Questions: `agy`'s `ask_question` as OpenCode's `question` (decided 2026-12-11)
+
+Not a bridged tool: `agy` keeps its own `ask_question`, and the client advertises form elicitation, so `agy` sends
+`elicitation/create` (see `docs/verified-facts.md`). The runtime turns the form into a call to OpenCode's `question`
+tool (`questionFormOf` in `src/opencode/elicitation/`) and hands it to the turn runner like a bridged call, with
+`replaces` naming `agy`'s `ask_question` call: that call is settled when the `question` call is streamed (or never
+streamed, if it comes later), so the model call parks. The resuming model call's `question` result becomes the form's
+answer (`elicitationAnswer`): labels back to their values, a typed answer to the field's `_other`, a failed call
+`cancel`. The ACP request has no time limit, unlike an MCP call.
+
+The runtime refuses the form with an error, so `agy` asks in the chat as before, when the ACP session has no OpenCode
+session, `question` is not among the session's bridged tools, or the form holds a field `question` cannot ask (an
+array without choices, an unknown type). The rules tell `agy` to ask with `ask_question` rather than the bridged
+`question`, which would stop at 3 minutes.
 
 ## Edge cases, as built
 

@@ -306,6 +306,7 @@ describe('TOOLS_RULES', () => {
     expect(TOOLS_RULES).toContain('that tool’s description lists what its code can reach');
     expect(TOOLS_RULES).toContain('not to hand off your own work');
     expect(TOOLS_RULES).toContain('Do not create schedules, automations or other background or automated runs.');
+    expect(TOOLS_RULES).toContain('use your own `ask_question` tool');
     expect(TOOLS_RULES).toContain('fail after 3 minutes');
   });
 

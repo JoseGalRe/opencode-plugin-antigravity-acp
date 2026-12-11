@@ -138,7 +138,8 @@ must be on your `PATH`.
 1. **A short note at the end of `agy`'s system prompt**, sent once per conversation (`agy` keeps it, never with your
    messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through; prefer
    them only where `agy` has no equivalent of its own; use agents only when you ask for one; create no schedules,
-   automations or other background runs; and ask in plain text when a short answer will do.
+   automations or other background runs; and ask you questions with its own `ask_question`, which OpenCode shows as
+   its question form (below).
 2. **The Code Mode catalog, in `execute`'s description**, when Code Mode's `execute` is among the tools: one line per
    group of tools its code can reach (`- mdn_mozilla: get-compat, get-doc, search`), and how to find the rest with
    `await search("<words>")`. It is read from OpenCode each time a conversation starts or resumes.
@@ -158,8 +159,13 @@ tokens, by default), dropping descriptions first, then whole groups; `toolsPromp
   `context.session.hook('context', (event) => { delete event.tools['some_tool']; }, { providerID: 'antigravity' })`.
   It covers the tools OpenCode offers directly, not those inside Code Mode's `execute`.
 
+**Questions.** When `agy` asks you something with its own `ask_question` tool, OpenCode shows it as its question form
+(choices, several at once, or your own answer) and `agy` waits for your answer as long as it takes. This needs `agy`
+1.5.29 or later and OpenCode's `question` tool among the tools passed to `agy` (not left out with `excludeTools`);
+otherwise, or for a form OpenCode cannot show, `agy` writes the question in the chat and you answer with a message.
+
 **The 3-minute limit.** `agy` stops waiting for an MCP tool after 3 minutes. A tool OpenCode takes longer to answer (a
-question you have not answered yet, a subagent, a permission prompt) **ends the Antigravity turn**: the plugin cancels
+subagent, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
 it, and what `agy` had said shows when the tool finishes. Send a new message to go on. The limit cannot be changed for
 the server the plugin passes, and adding the bridge to Antigravity's own `~/.gemini/config/mcp_config.json` (where
 `timeoutSeconds: -1` lifts it) is not supported yet: the bridge reaches OpenCode through a socket and a token that

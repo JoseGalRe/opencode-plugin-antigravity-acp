@@ -18,7 +18,7 @@ import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 import type { AgyRuntime, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { CallOptions, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../models/models.types.ts';
-import type { RegistryTool, ToolRegistry } from '../tools/tools.types.ts';
+import type { RegistryTool, ToolRegistry, ToolResultOutput } from '../tools/tools.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 
@@ -686,6 +686,147 @@ describe('the tools bridge', () => {
 
       await expect(model.doStream(withTools('hi', 'ses_config'))).rejects.toThrow('unknown model');
     }
+  });
+});
+
+function answerQuestion(first: CallOptions, toolCallId: string, output: ToolResultOutput, sessionID: string): CallOptions {
+  return {
+    ...first,
+    headers: { [SESSION_HEADER]: sessionID },
+    prompt: [
+      ...first.prompt,
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'question', input: {} }] },
+      { role: 'tool', content: [{ type: 'tool-result', toolCallId, toolName: 'question', output }] },
+    ],
+  };
+}
+
+function askingModel(): ReturnType<typeof createLanguageModel> {
+  return createLanguageModel(
+    'gemini-4-neon',
+    modelContext(startRuntime({ bridge: true }), { tools: true, requestPermission: allowAll }),
+  );
+}
+
+describe("agy's questions", () => {
+  const tools: NonNullable<CallOptions['tools']> = [
+    { type: 'function', name: 'skill', description: 'Load a skill', inputSchema: { type: 'object' } },
+    { type: 'function', name: 'question', description: 'Ask the user', inputSchema: { type: 'object' } },
+  ];
+
+  function ask(text: string, sessionID: string, offered: CallOptions['tools'] = tools): CallOptions {
+    return { ...call(text, { [SESSION_HEADER]: sessionID }), tools: offered };
+  }
+
+  it("asks agy's ask_question with OpenCode's question tool and sends the answers back as the form's values", async () => {
+    const asking = askingModel();
+    const first = ask('ask-question', 'ses_ask');
+    const parked = await collect((await asking.doStream(first)).stream);
+    const question = bridgedCall(parked);
+
+    expect(parked).toContainEqual(
+      expect.objectContaining({ type: 'tool-call', toolName: 'ask_question', providerExecuted: true }),
+    );
+
+    expect(parked).toContainEqual(expect.objectContaining({ type: 'tool-result', toolName: 'ask_question', isError: false }));
+    expect(question).toMatchObject({ toolName: 'question' });
+
+    expect(JSON.parse(String(question?.input))).toEqual({
+      questions: [
+        {
+          question: 'Pick a letter',
+          header: 'Question 1',
+          options: [
+            { label: 'A', description: '' },
+            { label: 'B', description: '' },
+          ],
+        },
+        {
+          question: 'Pick colors',
+          header: 'Question 2',
+          options: [
+            { label: 'Red', description: '' },
+            { label: 'Green', description: '' },
+            { label: 'Blue', description: '' },
+          ],
+          multiple: true,
+        },
+      ],
+    });
+
+    expect(parked.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls' } });
+
+    const answered = answerQuestion(
+      first,
+      String(question?.toolCallId),
+      {
+        type: 'text',
+        value:
+          'User has answered your questions: "Pick a letter"="B", "Pick colors"="Red, Blue, teal". You can now continue with the user\'s answers in mind.',
+      },
+      'ses_ask',
+    );
+
+    const resumed = await collect((await asking.doStream(answered)).stream);
+
+    expect(text(resumed)).toBe('answer: {"action":"accept","content":{"q1":"2","q2":["1","3"],"q2_other":"teal"}}');
+    expect(resumed.some((part) => part.type === 'tool-call' || part.type === 'tool-result')).toBe(false);
+    expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+  });
+
+  it('cancels the form when the user dismisses the question', async () => {
+    const asking = askingModel();
+    const first = ask('ask-question', 'ses_dismiss');
+    const question = bridgedCall(await collect((await asking.doStream(first)).stream));
+
+    const dismissed = answerQuestion(
+      first,
+      String(question?.toolCallId),
+      { type: 'error-text', value: 'The user dismissed this question' },
+      'ses_dismiss',
+    );
+
+    expect(text(await collect((await asking.doStream(dismissed)).stream))).toBe('answer: {"action":"cancel"}');
+  });
+
+  it("lets agy ask in the chat when OpenCode's question is not offered or cannot ask the form", async () => {
+    const asking = askingModel();
+    const unsupported = 'ask-question:{"type":"object","properties":{"files":{"type":"array","items":{"type":"string"}}}}';
+
+    expect(text(await collect((await asking.doStream(ask('ask-question', 'ses_noq', tools.slice(0, 1)))).stream))).toBe(
+      'asked in chat',
+    );
+
+    expect(text(await collect((await asking.doStream(ask(unsupported, 'ses_unsupported'))).stream))).toBe('asked in chat');
+
+    expect(text(await collect((await asking.doStream(ask('ask-question request-scoped', 'ses_request'))).stream))).toBe(
+      'asked in chat',
+    );
+  });
+
+  it('asks a form tied to no tool call', async () => {
+    const asking = askingModel();
+    const first = ask('ask-question no-tool-call', 'ses_notool');
+    const parked = await collect((await asking.doStream(first)).stream);
+    const question = bridgedCall(parked);
+
+    expect(parked.filter((part) => part.type === 'tool-call')).toHaveLength(1);
+    expect(question).toMatchObject({ toolName: 'question' });
+
+    const answered = answerQuestion(
+      first,
+      String(question?.toolCallId),
+      {
+        type: 'text',
+        value:
+          'User has answered your questions: "Pick a letter"="A", "Pick colors"="Green". You can now continue with the user\'s answers in mind.',
+      },
+      'ses_notool',
+    );
+
+    expect(text(await collect((await asking.doStream(answered)).stream))).toBe(
+      'answer: {"action":"accept","content":{"q1":"1","q2":["2"]}}',
+    );
   });
 });
 

@@ -71,6 +71,20 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   none of it. Unchanged in 1.5.29 (2026-12-11): same `messageId`s, same cut, same `-32602`, and the same `initialize`
   and `agy usage --json` shapes.
 
+### Questions (1.5.29, 2026-12-11)
+
+- `agy`'s own `ask_question` tool (`tool_call` `name: 'ask_question'`, `kind: other`, `rawInput.questions[]` with
+  `question`, `options` and `is_multi_select`) asks through ACP `elicitation/create` when the client advertises
+  `clientCapabilities.elicitation.form: {}`. The `tool_call` arrives first (`in_progress`, then `pending`), then the
+  request: `mode: 'form'`, the `sessionId`, the `toolCallId`, `message: 'The agent has a question.'` (`… has 2
+  questions.`) and one field per question: `q<n>` a `string` with `oneOf: [{ const: '1', title: 'A' }, …]`, or for a
+  multi-select an `array` with `items.anyOf` of the same; and `q<n>_other`, a free-text `string` ("Optional free-form
+  answer to: …"). The answer's values reach the model as titles, a field and its `_other` joined (`A, B`).
+- No time limit: an `accept` sent after 205 s ended the call `completed` and the turn went on.
+- `decline` reaches the model as `User Skipped` for every question. A JSON-RPC error makes `agy` ask in the chat
+  instead, as without the capability: the turn ends `end_turn` with the questions as text (`Pick a letter\n- [1] A\n-
+  [2] B`), and `ask_question`'s `tool_call` never settles.
+
 ### The process
 
 - Closing `agy acp` leaves no child process behind (checked with an open session and after turns).

@@ -27,7 +27,8 @@ speaks JSON-RPC over its stdio.
   reads a fork's cut; it is a request field, not an identity.
 - `--cloud_code_endpoint` stays `agy`'s default. Default arguments are `DEFAULT_AGY_ARGS` in
   `src/agy/process/process.ts`.
-- Advertise an ACP client capability only once it is implemented (`fs` follows its handlers; `terminal` is `false`).
+- Advertise an ACP client capability only once it is implemented (`fs` follows its handlers, `elicitation.form` the
+  `elicit` handler; `terminal` is `false`).
 
 ## Terms of service
 
@@ -83,7 +84,7 @@ holding the module, its `*.types.ts` and its `*.test.ts` (`src/opencode/turn/tur
   hooks; `options/` reads the plugin options (`AntigravityOptions` documents each one).
 - `src/opencode/`: the OpenCode side. `language-model/` (`doStream`), `turn-runner/` (park and resume), `tools/`,
   `prompt/`, `turn/`, `models/`, `sessions/` (resume mapping, forks, stored attachments), `attachments/`,
-  `compaction/`, `permission/`, `usage/` (the `antigravity` quota RPC), `ids/`, `ai-sdk/`.
+  `compaction/`, `permission/`, `elicitation/` (`agy`'s forms as OpenCode's `question`), `usage/` (the `antigravity` quota RPC), `ids/`, `ai-sdk/`.
 - `src/agy/`: `runtime/` (one `agy acp` process and its sessions), `pool/` (one runtime per OpenCode server),
   `process/` (starts `agy acp`), `usage/` (`agy usage --json`).
 - `src/mcp/`: the tools bridge. `bridge/` is the plugin's Unix socket end and the wire contract; `server/` is the MCP

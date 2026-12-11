@@ -1,5 +1,7 @@
 import { agyErrorKind, connectAgyClient } from '../../acp/client/client.ts';
 import { createToolBridge } from '../../mcp/bridge/bridge.ts';
+import { elicitationAnswer, questionFormOf } from '../../opencode/elicitation/elicitation.ts';
+import { QUESTION_TOOL } from '../../opencode/elicitation/elicitation.types.ts';
 import { readCatalog } from '../../opencode/models/models.ts';
 import { withCodemodeCatalog } from '../../opencode/tools/tools.ts';
 import { CATALOG_LIMIT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
@@ -7,7 +9,7 @@ import { createTurnRunner } from '../../opencode/turn-runner/turn-runner.ts';
 import { spawnAgy } from '../process/process.ts';
 
 import type { AgyClient } from '../../acp/client/client.types.ts';
-import type { BridgeTool } from '../../mcp/bridge/bridge.types.ts';
+import type { BridgeTool, CallToolResult } from '../../mcp/bridge/bridge.types.ts';
 import type { AgyCatalog } from '../../opencode/models/models.types.ts';
 import type { RegistryTool, ToolRegistry } from '../../opencode/tools/tools.types.ts';
 import type {
@@ -22,6 +24,8 @@ import type {
   SessionOwner,
 } from './runtime.types.ts';
 import type {
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   InitializeResponse,
   McpServer,
   NewSessionRequest,
@@ -297,6 +301,31 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     return bridge && bridgedSessions.has(sessionID) ? bridge.offered(sessionID) : NONE;
   }
 
+  // A form `agy` asks the user (its `ask_question`) goes to OpenCode's `question` tool as a call of the session's turn,
+  // with no time limit; refused, `agy` asks in the chat instead.
+  async function elicit(request: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse> {
+    const sessionId: unknown = 'sessionId' in request ? request.sessionId : undefined;
+    const toolCallId: unknown = 'toolCallId' in request ? request.toolCallId : undefined;
+    const owner = typeof sessionId === 'string' ? owners.get(sessionId) : undefined;
+    const form = questionFormOf(request);
+
+    if (!owner || !form || !offered(owner.sessionID).has(QUESTION_TOOL)) {
+      throw new Error('OpenCode cannot ask this form; ask in the chat.');
+    }
+
+    const { promise: answered, resolve } = Promise.withResolvers<CallToolResult>();
+
+    turns.call(owner.sessionID, {
+      name: QUESTION_TOOL,
+      arguments: { questions: form.questions },
+      respond: resolve,
+      signal,
+      replaces: typeof toolCallId === 'string' ? toolCallId : undefined,
+    });
+
+    return elicitationAnswer(form, await answered);
+  }
+
   async function closeIdle(current: Promise<AgyConnection>): Promise<void> {
     generation += 1;
     reset();
@@ -377,6 +406,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
             ? owner.requestPermission(request, owner.sessionID, signal)
             : Promise.resolve({ outcome: { outcome: 'cancelled' } });
         },
+        elicit,
       });
 
       return { agy, client };

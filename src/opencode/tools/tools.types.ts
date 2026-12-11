@@ -106,8 +106,8 @@ export const TOOLS_PROMPT: ToolsPromptText = {
   closing: [
     'Use `subagent` and other agents only when the user asks for one, not to hand off your own work.',
     'Do not create schedules, automations or other background or automated runs.',
-    'Tools that wait for the user (questions, cards, forms) fail after 3 minutes,',
-    'so ask in plain text when a short answer will do.',
+    'To ask the user something, use your own `ask_question` tool, not OpenCode’s `question`:',
+    'OpenCode shows it and waits for the answer, while its tools that wait for the user (cards, forms) fail after 3 minutes.',
   ].join(' '),
   codemode: 'The code can also call these tools through `tools.<path>`:',
   search: [
@@ -149,8 +149,9 @@ export type ToolsPromptText = {
    */
   readonly opening: string;
   /**
-   * The rules' closing: agents only on request, no background or automated runs, and the 3-minute limit on tools that
-   * wait for the user.
+   * The rules' closing: agents only on request, no background or automated runs, and questions through `agy`'s own
+   * `ask_question` (OpenCode asks them with no time limit), since OpenCode's tools that wait for the user fail after 3
+   * minutes.
    */
   readonly closing: string;
   /**

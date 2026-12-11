@@ -2,6 +2,8 @@ import packageJson from '../../../package.json' with { type: 'json' };
 
 import type {
   CloseSessionRequest,
+  CreateElicitationRequest,
+  CreateElicitationResponse,
   Implementation,
   InitializeResponse,
   ListSessionsRequest,
@@ -161,6 +163,28 @@ export type AgyClientHandlers = {
    * `agy` uses the disk itself.
    */
   readonly fileSystem?: FileSystemHandlers;
+  /**
+   * Answers an `elicitation/create`: `agy` asks the user to fill a form (its `ask_question` tool, agy 1.5.29). When
+   * given, the client advertises form elicitation (`elicitation.form`); when omitted, `agy` asks in the chat instead.
+   * The client answers `cancel` instead, whatever this returns, once the turn is cancelled.
+   *
+   * @param request The form: its `message`, its `requestedSchema`, the `sessionId` and, when a tool call asks, its
+   * `toolCallId`.
+   * @param signal Aborts when the turn is cancelled or `agy` withdraws the request.
+   *
+   * @returns `accept` with the form's `content`, `decline` or `cancel`. A rejection answers with an error, and `agy`
+   * then asks in the chat.
+   *
+   * @example
+   * ```ts
+   * elicit: async (request, signal) => {
+   *   const content = await askUser(request, signal);
+   *
+   *   return content ? { action: 'accept', content } : { action: 'cancel' };
+   * },
+   * ```
+   */
+  readonly elicit?: (request: CreateElicitationRequest, signal: AbortSignal) => Promise<CreateElicitationResponse>;
 };
 
 /**

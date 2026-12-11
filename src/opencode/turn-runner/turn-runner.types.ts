@@ -37,7 +37,8 @@ export const PREVIOUS_TURN_TIMEOUT: number = 10_000;
 export type RunTurn = (onUpdate: (update: SessionUpdate) => void, signal: AbortSignal) => Promise<PromptResponse>;
 
 /**
- * A bridged `tools/call` as the runner sees it: what to run and how to answer.
+ * A call OpenCode runs for `agy` as the runner sees it: what to run and how to answer. Most come from the bridge (a
+ * `tools/call`); an `elicitation/create` form comes as a call to OpenCode's `question` tool.
  */
 export type BridgedCall = {
   /**
@@ -63,6 +64,11 @@ export type BridgedCall = {
    * Aborts when `agy` cancels the call.
    */
   readonly signal: AbortSignal;
+  /**
+   * `agy`'s own tool call this call runs in place of (the `ask_question` an elicitation belongs to): it is settled
+   * when this call is streamed, so the model call can park. Omitted for a bridged call.
+   */
+  readonly replaces?: string | undefined;
 };
 
 /**

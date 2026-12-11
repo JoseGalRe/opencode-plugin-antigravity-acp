@@ -21,6 +21,11 @@ const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
 };
 
 /**
+ * The result of one of `agy`'s calls that OpenCode runs in its place (`handOver`).
+ */
+const HANDED_OVER = 'Asked in OpenCode: the answer follows there.';
+
+/**
  * Creates the translator for one turn.
  *
  * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`); those are not
@@ -36,7 +41,8 @@ export function createTurnTranslator(
 ): TurnTranslator {
   const tools = new Map<string, ToolState>();
 
-  // `agy`'s calls to the bridge: OpenCode shows the tool call it runs itself, so they are not streamed.
+  // `agy`'s calls to the bridge, and its calls handed over to OpenCode: OpenCode shows the tool call it runs itself, so
+  // they are not streamed.
   const bridged = new Set<string>();
 
   let open: OpenBlock | undefined;
@@ -142,7 +148,7 @@ export function createTurnTranslator(
         }
 
         case 'tool_call': {
-          if (isBridged(update.name)) {
+          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
             bridged.add(update.toolCallId);
 
             return [];
@@ -183,6 +189,11 @@ export function createTurnTranslator(
     },
     bridgeCall: (toolCallId, toolName, input) => {
       return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
+    },
+    handOver: (toolCallId) => {
+      bridged.add(toolCallId);
+
+      return toolResult(toolCallId, { output: HANDED_OVER }, false);
     },
     park: () => {
       const usage = usageOf(undefined, contextTokens ?? 0);

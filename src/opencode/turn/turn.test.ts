@@ -71,6 +71,42 @@ describe('createTurnTranslator', () => {
     ]);
   });
 
+  it('hands one of agy’s calls over to OpenCode: settles it once and streams nothing more of it', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'ask',
+      name: 'ask_question',
+      title: 'Run ask_question',
+      status: 'pending',
+    });
+
+    expect(translator.unsettled()).toBe(true);
+
+    expect(translator.handOver('ask')).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'ask',
+        toolName: 'ask_question',
+        result: { output: 'Asked in OpenCode: the answer follows there.' },
+        isError: false,
+        dynamic: true,
+      },
+    ]);
+
+    expect(translator.unsettled()).toBe(false);
+    expect(translator.handOver('ask')).toEqual([]);
+    expect(translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ask', status: 'completed' })).toEqual([]);
+
+    // A call handed over before agy reported it is never streamed.
+    expect(translator.handOver('late')).toEqual([]);
+
+    expect(
+      translator.update({ sessionUpdate: 'tool_call', toolCallId: 'late', name: 'ask_question', title: 'Run ask_question' }),
+    ).toEqual([]);
+  });
+
   it('gives agy’s file tools a path and keeps a path or description of their own', () => {
     const translator = createTurnTranslator();
 
