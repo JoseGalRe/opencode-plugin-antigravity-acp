@@ -139,6 +139,38 @@ describe('createAgyRuntime edge cases', () => {
     }
   });
 
+  it('resumes a session agy no longer has open, with its options, and sends the request again once', async () => {
+    const { agy, logs } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_dropped', DIRECTORY, refuse);
+
+    await session.configure('model', 'claude-opus-5-5');
+
+    // agy lets go of the session after this turn, and forgets its options.
+    await answerOf(session, 'drop-session');
+
+    expect(await answerOf(session, 'hello')).toContain('"model":"claude-opus-5-5"');
+    expect(logs).toContain('agy no longer had the session open; resuming it');
+
+    await answerOf(session, 'drop-session');
+    await session.configure('thought_level', 'low');
+
+    expect(await answerOf(session, 'again')).toContain('"thought_level":"low"');
+
+    // A session agy cannot bring back fails as before, on the second try.
+    await answerOf(session, 'lose-session');
+
+    await expect(answerOf(session, 'hello')).rejects.toThrow('Session not found');
+
+    // Any other failure is not retried.
+    const other = await agy.session('ses_other', DIRECTORY, refuse);
+
+    await agy.dispose();
+
+    await expect(answerOf(other, 'hello')).rejects.toThrow('ACP connection closed');
+    expect(logs.filter((line) => line === 'agy no longer had the session open; resuming it')).toHaveLength(3);
+  });
+
   it('forgets open and unknown sessions, and skips redundant configure calls', async () => {
     const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS], 5_000);
 

@@ -56,7 +56,9 @@ sources: `docs/terms.md`.
   - A message that starts with one of `agy`'s background commands (`BACKGROUND_COMMANDS`: `/schedule`, `/goal`,
     `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) is refused before it reaches `agy`; skills
     and other commands run within the turn and pass.
-  - OpenCode never retries an `antigravity` turn: a retry is a turn the user did not send.
+  - OpenCode never retries an `antigravity` turn: a retry is a turn the user did not send. Sending a prompt again
+    after `agy` refused it with `-32002` `Session not found` (and the session was resumed) is not a retry: `agy` never
+    ran it.
   - Not turns, and allowed: reading the quota with `agy usage --json` (no conversation, no quota spent), and a fork
     continuing the user's own conversation with `session/fork` on that session's next own turn, whole or cut after
     one of its turns.

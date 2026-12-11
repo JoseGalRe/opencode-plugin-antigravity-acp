@@ -8,7 +8,9 @@
 // `promptCapabilities.audio`, `sessionCapabilities.fork` and `_meta.antigravity.systemPrompt.append` (none of them
 // with `FAKE_AGY_NO_APPEND=1`); `session/fork` copies a session's options and appends, and a prompt containing
 // `show-fork` answers with the session it was forked from (`forked from: none`). Like agy 1.5.28, message chunks carry
-// `messageId` `step-<n>` (a session's turns answer as `step-1`, `step-3`, …), and `session/fork` with
+// `messageId` `step-<n>` (a session's turns answer as `step-1`, `step-3`, …). A prompt containing `drop-session` makes
+// it let go of the session and its options (`lose-session`: for good), answering -32002 until resumed, like agy 1.5.29.
+// `session/fork` with
 // `_meta.jetbrains.air.fork.messageId` cuts the copy after that step (`forked from: <id> at step-1`), rejecting an
 // unknown one with -32602; a prompt containing `show-append` answers
 // with every append `session/new` and `session/resume` carried for the session in this process (`append: none`), and
@@ -131,6 +133,18 @@ const prompts = new Map<string, AbortController>();
 
 // Like agy 1.5.28, the steps of each session's conversation: a turn's message chunks carry `step-<n>`, its last step.
 const steps = new Map<string, number>();
+
+// Sessions this process let go of on its own after a `drop-session` prompt, until resumed (`lose-session`: for good,
+// resuming does not bring them back): like agy 1.5.29 with a session it does not have open, it answers their prompts
+// and options with -32002 `Session not found`.
+const dropped = new Set<string>();
+const lost = new Set<string>();
+
+function assertOpen(sessionId: string): void {
+  if (dropped.has(sessionId) || lost.has(sessionId)) {
+    throw new RequestError(-32_002, `Session not found: ${sessionId}`);
+  }
+}
 
 function stamped(sessionId: string, value: SessionUpdate): SessionUpdate {
   return value.sessionUpdate === 'agent_message_chunk' || value.sessionUpdate === 'agent_thought_chunk'
@@ -347,6 +361,7 @@ agent()
       throw new Error(`Failed to read session ${params.sessionId}`);
     }
 
+    dropped.delete(params.sessionId);
     startServers(params.sessionId, params.mcpServers ?? []);
     recordAppend(params.sessionId, params._meta);
 
@@ -394,6 +409,8 @@ agent()
     sessionInfo.delete(params.sessionId);
   })
   .onRequest('session/set_config_option', ({ params }) => {
+    assertOpen(params.sessionId);
+
     if ('value' in params && typeof params.value === 'string') {
       options.get(params.sessionId)?.set(params.configId, params.value);
     }
@@ -402,8 +419,19 @@ agent()
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     const { sessionId } = params;
+
+    assertOpen(sessionId);
+
     const text = params.prompt.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`)).join(' ');
     const selected = Object.fromEntries(options.get(sessionId) ?? []);
+
+    // The session is let go of once this turn ends, with its options; `lose-session` for good.
+    if (text.includes('drop-session') || text.includes('lose-session')) {
+      (text.includes('lose-session') ? lost : dropped).add(sessionId);
+      options.delete(sessionId);
+
+      return { stopReason: 'end_turn' };
+    }
 
     // The user's message is one step, the answer the next.
     steps.set(sessionId, (steps.get(sessionId) ?? -1) + 2);

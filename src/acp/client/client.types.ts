@@ -36,6 +36,40 @@ export const CLIENT_INFO: Implementation = {
 };
 
 /**
+ * The errors `agy` answers that the plugin tells apart, by name. Add one here and in `AGY_ERRORS` together.
+ */
+export type AgyErrorKind = 'sessionNotFound';
+
+/**
+ * How `agy` shapes one of its errors: the JSON-RPC code and how its message starts.
+ */
+export type AgyErrorShape = {
+  /**
+   * The JSON-RPC error code (`-32002`).
+   */
+  readonly code: number;
+  /**
+   * The start of the error's message (`Session not found`); what follows names the subject, such as the session ID.
+   */
+  readonly message: string;
+};
+
+/**
+ * The errors `agy` answers that the plugin tells apart, each as verified in `docs/verified-facts.md`. `agyErrorKind`
+ * reads an error against them; what to do about each is up to whoever gets it.
+ */
+export const AGY_ERRORS: Readonly<Record<AgyErrorKind, AgyErrorShape>> = {
+  /**
+   * A session the process does not have open (agy 1.5.29): `session/prompt`, `session/set_config_option` and
+   * `session/fork` answer it before doing anything.
+   */
+  sessionNotFound: {
+    code: -32_002,
+    message: 'Session not found',
+  },
+};
+
+/**
  * File access `agy` delegates to the client; advertised only when given.
  */
 export type FileSystemHandlers = {

@@ -1,8 +1,8 @@
 import { client, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
 
-import { CLIENT_INFO } from './client.types.ts';
+import { AGY_ERRORS, CLIENT_INFO } from './client.types.ts';
 
-import type { AgyClient, AgyClientHandlers } from './client.types.ts';
+import type { AgyClient, AgyClientHandlers, AgyErrorKind } from './client.types.ts';
 import type {
   InitializeResponse,
   PromptRequest,
@@ -16,6 +16,35 @@ const CANCELLED: RequestPermissionResponse = {
     outcome: 'cancelled',
   },
 };
+
+/**
+ * Which of `agy`'s known errors (`AGY_ERRORS`) a request failed with: the same JSON-RPC code and a message that starts
+ * the same way. An error with the code but another message, such as another `-32002`, is none of them.
+ *
+ * @param error What the request rejected with.
+ *
+ * @returns The error's kind, or `undefined` for any other failure.
+ */
+export function agyErrorKind(error: unknown): AgyErrorKind | undefined {
+  if (error === null || typeof error !== 'object') {
+    return undefined;
+  }
+
+  const code: unknown = Reflect.get(error, 'code');
+  const message: unknown = Reflect.get(error, 'message');
+
+  if (typeof message !== 'string') {
+    return undefined;
+  }
+
+  return Object.keys(AGY_ERRORS)
+    .filter(isAgyErrorKind)
+    .find((kind) => AGY_ERRORS[kind].code === code && message.startsWith(AGY_ERRORS[kind].message));
+}
+
+function isAgyErrorKind(key: string): key is AgyErrorKind {
+  return Object.hasOwn(AGY_ERRORS, key);
+}
 
 /**
  * Connects to an ACP server over `stream`, runs `initialize`, and returns the client.

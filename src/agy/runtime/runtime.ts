@@ -1,4 +1,4 @@
-import { connectAgyClient } from '../../acp/client/client.ts';
+import { agyErrorKind, connectAgyClient } from '../../acp/client/client.ts';
 import { createToolBridge } from '../../mcp/bridge/bridge.ts';
 import { readCatalog } from '../../opencode/models/models.ts';
 import { withCodemodeCatalog } from '../../opencode/tools/tools.ts';
@@ -403,12 +403,32 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     id: string,
     cwd: string,
     configOptions: readonly SessionConfigOption[] | null | undefined,
+    reopen: () => Promise<readonly SessionConfigOption[] | null | undefined>,
   ) {
-    const values = new Map<string, string>();
+    const values = selectedValues(configOptions);
 
-    for (const option of configOptions ?? []) {
-      if (option.type === 'select') {
-        values.set(option.id, option.currentValue);
+    // `agy` answered that it does not have the session open (`-32002`, before doing anything): resume it, set the
+    // options the session had again, and send the request once more. Any other failure, or a second one, is the
+    // caller's.
+    async function recovering<T>(request: () => Promise<T>): Promise<T> {
+      try {
+        return await request();
+      } catch (error: unknown) {
+        if (agyErrorKind(error) !== 'sessionNotFound') {
+          throw error;
+        }
+
+        options.log('agy no longer had the session open; resuming it', id);
+
+        const resumed = selectedValues(await reopen());
+
+        for (const [configId, value] of values) {
+          if (resumed.get(configId) !== value) {
+            await client.setConfigOption({ sessionId: id, configId, value });
+          }
+        }
+
+        return request();
       }
     }
 
@@ -420,7 +440,8 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
             return;
           }
 
-          await client.setConfigOption({ sessionId: id, configId, value });
+          await recovering(() => client.setConfigOption({ sessionId: id, configId, value }));
+
           values.set(configId, value);
         }),
       prompt: (prompt, onUpdate, signal) =>
@@ -428,7 +449,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           listeners.set(id, onUpdate);
 
           try {
-            return await client.prompt({ sessionId: id, prompt: [...prompt] }, signal);
+            return await recovering(() => client.prompt({ sessionId: id, prompt: [...prompt] }, signal));
           } finally {
             if (listeners.get(id) === onUpdate) {
               listeners.delete(id);
@@ -528,7 +549,10 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       announce(configOptions);
 
-      return bind(client, sessionID, id, cwd, configOptions);
+      // The same `session/resume` an open with a saved ID sends: no appended system prompt, which the session keeps.
+      const reopen = async () => (await client.resumeSession({ sessionId: id, cwd, mcpServers })).configOptions;
+
+      return bind(client, sessionID, id, cwd, configOptions, reopen);
     });
   }
 
@@ -644,6 +668,21 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       await bridge?.dispose();
     },
   };
+}
+
+/**
+ * The current value of each select config option a session answered with (model, thinking level, mode), by option ID.
+ */
+function selectedValues(configOptions: readonly SessionConfigOption[] | null | undefined): Map<string, string> {
+  const values = new Map<string, string>();
+
+  for (const option of configOptions ?? []) {
+    if (option.type === 'select') {
+      values.set(option.id, option.currentValue);
+    }
+  }
+
+  return values;
 }
 
 /**

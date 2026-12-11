@@ -1,7 +1,7 @@
-import { agent, ndJsonStream, PROTOCOL_VERSION } from '@agentclientprotocol/sdk';
+import { agent, ndJsonStream, PROTOCOL_VERSION, RequestError } from '@agentclientprotocol/sdk';
 import { describe, expect, it } from 'vite-plus/test';
 
-import { connectAgyClient } from './client.ts';
+import { agyErrorKind, connectAgyClient } from './client.ts';
 import { CLIENT_INFO } from './client.types.ts';
 
 import type { AgyClientHandlers } from './client.types.ts';
@@ -50,6 +50,21 @@ function handlers(overrides: Partial<AgyClientHandlers> = {}): AgyClientHandlers
 function textChunk(sessionId: string, text: string): SessionNotification {
   return { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } };
 }
+
+describe('agyErrorKind', () => {
+  it('names agy’s known errors by code and message, and no other', () => {
+    expect(agyErrorKind(new RequestError(-32_002, 'Session not found: abc'))).toBe('sessionNotFound');
+    expect(agyErrorKind({ code: -32_002, message: 'Session not found: abc' })).toBe('sessionNotFound');
+
+    expect(agyErrorKind(new RequestError(-32_002, 'Resource not found: file.txt'))).toBeUndefined();
+    expect(agyErrorKind(new RequestError(-32_602, 'Session not found: abc'))).toBeUndefined();
+    expect(agyErrorKind(new RequestError(-32_603, 'Failed to read session abc'))).toBeUndefined();
+    expect(agyErrorKind({ code: -32_002 })).toBeUndefined();
+    expect(agyErrorKind(new Error('Session not found: abc'))).toBeUndefined();
+    expect(agyErrorKind('Session not found: abc')).toBeUndefined();
+    expect(agyErrorKind(null)).toBeUndefined();
+  });
+});
 
 describe('connectAgyClient', () => {
   it('introduces itself honestly and advertises only the capabilities it serves', async () => {

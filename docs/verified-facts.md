@@ -34,6 +34,12 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   changelog; only the signed-in case was run).
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
   `session/resume`.
+- A session the process does not have open (1.5.29, 2026-12-11): `session/prompt`, `session/set_config_option` and
+  `session/fork` fail with `-32002` `Session not found: <id>`; `session/resume` of an ID it never saved fails with
+  `-32603` (`Failed to read session <id>; retry, or load it with session/load`); `session/close` of one succeeds. A
+  session resumed again while open stays one session: a single `session/close` closes it, and the next call fails with
+  `-32002`. Another `agy` process that resumed it keeps its own copy open. An open session left unused for 12 minutes
+  stayed open.
 
 ### Turns, usage and compaction
 
