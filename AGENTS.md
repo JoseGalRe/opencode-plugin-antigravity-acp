@@ -21,7 +21,7 @@ speaks JSON-RPC over its stdio.
   tools bridge's local Unix socket. Keep it as strict.
 - `mcpServers` holds at most the tools bridge (`opencode`); every other ACP call passes `[]`.
 - `agy`'s credentials stay `agy`'s, and its backend (Cloud Code) is reached only through `agy`. Sign-in goes through
-  ACP `authenticate` or `agy acp --login`.
+  ACP `authenticate`, `agy login` or `agy acp --login`.
 - `clientInfo` names this plugin (`CLIENT_INFO` in `src/acp/client/client.types.ts`), never another editor. The one
   other editor's key the plugin sends is `_meta.jetbrains.air.fork` on `session/fork`, the only place `agy` 1.5.28
   reads a fork's cut; it is a request field, not an identity.

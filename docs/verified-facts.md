@@ -14,7 +14,9 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 - Capabilities: `loadSession`; sessions `resume`, `close`, `load`, `list`, `additionalDirectories`; prompts with images
   and embedded context, no audio; `_meta.antigravity.systemPrompt.append`. No MCP http/sse unless
   `--process-per-session` (1.5.16). 1.5.25 adds `autoReview` to `agentCapabilities._meta.antigravity`. 1.5.27
-  (2026-12-09) advertises `promptCapabilities.audio`, `sessionCapabilities.fork` and `mcpCapabilities.http`.
+  (2026-12-09) advertises `promptCapabilities.audio`, `sessionCapabilities.fork` and `mcpCapabilities.http`. 1.5.28
+  (2026-12-10) answers `initialize` the same, plus `agentCapabilities.auth.logout` (not checked on 1.5.27), and offers
+  the same models.
 - `session/new` returns config options `model`, `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode`
   (`default`, `accept-edits`, `auto`, `plan`) (1.5.16). Models offered to this client in 1.5.20, 1.5.25 and 1.5.27:
   `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, three `gemini-pro-orchestrator*`, `claude-opus-5-5` and
@@ -28,6 +30,8 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   missing while the bucket is unused); `response` holds the same as tab-separated text. Same shape in 1.5.28
   (2026-12-10); its changelog says it now leaves `remaining_fraction` out when it does not know the share, where it
   used to send 0 (not seen: every bucket had one).
+- `agy login --status` (1.5.28) prints the signed-in account and exits 0, or exits 1 when signed out (from the
+  changelog; only the signed-in case was run).
 - Sessions persist on disk: a new `agy` process lists them (`session/list` by `cwd`) and reopens them with
   `session/resume`.
 
@@ -58,7 +62,8 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   `_meta: { jetbrains: { air: { fork: { messageId: 'step-1' } } } }` keeps the turns up to that one: the fork
   remembered the first turn's code word and not the second's. An unknown `messageId` (`nope`) fails with `-32602`;
   an empty one forks the whole conversation. A fork's later steps keep counting from the cut. `initialize` announces
-  none of it.
+  none of it. Unchanged in 1.5.29 (2026-12-11): same `messageId`s, same cut, same `-32602`, and the same `initialize`
+  and `agy usage --json` shapes.
 
 ### The process
 

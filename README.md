@@ -29,7 +29,8 @@ Only `agy` talks to Google.
 
 - [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0 or later, which has `agy acp`. Check with
   `agy acp --help`. Some features need a newer `agy`; each says which.
-- Signed in once: run `agy` interactively, or `agy acp --login` (works over SSH).
+- Signed in once: run `agy login` (`agy` 1.5.28 or later; over SSH it asks you to paste a code), `agy` interactively, or
+  `agy acp --login`. `agy login --status` says whether you are signed in, and `agy logout` signs you out.
 - OpenCode 2.4 or later.
 - Node.js 26.13.1 or later on your `PATH` when OpenCode runs, for
   [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity) (`agy` starts the bridge as `node`).
