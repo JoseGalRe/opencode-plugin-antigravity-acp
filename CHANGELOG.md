@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.12.1
+
+### Patch Changes
+
+- Calling an OpenCode tool from a second or later session sharing the same `agy` process no longer hangs for three
+  minutes. `agy` disambiguates the bridge's MCP server name with an 8-hex-character suffix
+  (`mcp_opencode_<hash>_<tool>`), which the plugin now recognizes as a bridged call.
+
 ## 0.12.0
 
 ### Minor Changes
