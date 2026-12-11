@@ -416,6 +416,42 @@ describe('createTurnRunner', () => {
     expect(parts.flatMap((part) => (part.type === 'tool-call' ? [part.toolName] : []))).toEqual(['mcp_opencode_db_query']);
   });
 
+  it('parks cleanly on disambiguated mcp_opencode_<8-hex>_<tool> updates without deadlocking', async () => {
+    const turns = createTurnRunner({ settle: 5, offered: (sessionID) => new Set(sessionID === 'ses_1' ? ['skill'] : []) });
+
+    runners.push(turns);
+
+    const turn = fakeTurn();
+    const first = await turns.start('ses_1', turn.run);
+    const skill = fakeCall('skill', { name: 'tdd' });
+
+    turn.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'm1',
+      title: 'mcp_opencode_b4823f84_skill',
+      name: 'mcp_opencode_b4823f84_skill',
+      kind: 'other',
+      status: 'pending',
+    });
+    turns.call('ses_1', skill.call);
+
+    const parked = await readAll(first);
+    const id = toolCallId(parked);
+
+    expect(parked.map((part) => part.type)).toEqual(['stream-start', 'tool-call', 'finish']);
+    expect(parked[1]).toMatchObject({ toolName: 'skill', input: '{"name":"tdd"}' });
+    expect(parked.at(-1)).toMatchObject({ finishReason: { unified: 'tool-calls', raw: 'tool_calls' } });
+
+    const second = turns.resume('ses_1', [{ toolCallId: id, result: RESULT }]);
+
+    expect(skill.answers).toEqual([RESULT]);
+
+    turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'm1', status: 'completed' });
+    turn.finish({ stopReason: 'end_turn' });
+
+    expect((await readAll(second)).map((part) => part.type)).toEqual(['stream-start', 'finish']);
+  });
+
   it('ignores the cancellation of a model call that already closed with unread parts', async () => {
     const turns = runner();
     const turn = fakeTurn();

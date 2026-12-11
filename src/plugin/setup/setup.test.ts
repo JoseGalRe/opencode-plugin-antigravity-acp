@@ -581,6 +581,7 @@ describe('setup', () => {
     };
 
     expect(await ask('bridged-permission')).toContain('permission: yes.');
+    expect(await ask('bridged-permission disambiguated')).toContain('permission: yes.');
     // `mcp_opencode_db_query` comes from another server (say `opencode_db`): OpenCode's rules decide.
     expect(await ask('bridged-permission db_query')).toContain('permission: no.');
 

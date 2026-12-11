@@ -19,6 +19,12 @@ import type {
 const DENIED = 'The user denied this tool call.';
 
 /**
+ * The 8-hex-character hash suffix (`b4823f84_`) `agy` inserts after `opencode_` when more than one session in the
+ * same `agy acp` process registers the `opencode` server with different arguments.
+ */
+const DISAMBIGUATED_SERVER_HASH = /^[0-9a-f]{8}_/;
+
+/**
  * The OpenCode tools a request offers that `agy` gets through the bridge: function tools, minus the ones `agy` has
  * its own of (`AGY_OWN_TOOLS`) and the ones the `excludeTools` option leaves out.
  *
@@ -192,8 +198,10 @@ export function toRegistryTool(tool: RegisteredTool): RegistryTool {
 }
 
 /**
- * Whether `agy` names a call to the bridge: exactly `mcp_opencode_<tool>` for a tool the session offers. A tool of
- * another server whose name only starts the same way (`mcp_opencode_db_query` from a server `opencode_db`) is not.
+ * Whether `agy` names a call to the bridge: `mcp_opencode_<tool>` or `mcp_opencode_<8-hex>_<tool>` (the suffix `agy`
+ * adds when more than one session in the same `agy acp` process registers the `opencode` server with different
+ * arguments), for a tool the session offers. A tool of another server whose name only starts the same way
+ * (`mcp_opencode_db_query` from a server `opencode_db`) is not.
  *
  * @param name The tool name `agy` gave the permission request or tool call; `null` or `undefined` when it gave none.
  * @param offered The names of the tools bridged for the session.
@@ -201,7 +209,19 @@ export function toRegistryTool(tool: RegisteredTool): RegistryTool {
  * @returns `true` for a bridged call.
  */
 export function isBridgedToolName(name: string | null | undefined, offered: ReadonlySet<string>): boolean {
-  return name?.startsWith(BRIDGED_TOOL_PREFIX) === true && offered.has(name.slice(BRIDGED_TOOL_PREFIX.length));
+  if (name?.startsWith(BRIDGED_TOOL_PREFIX) !== true) {
+    return false;
+  }
+
+  const rest = name.slice(BRIDGED_TOOL_PREFIX.length);
+
+  if (offered.has(rest)) {
+    return true;
+  }
+
+  const match = DISAMBIGUATED_SERVER_HASH.exec(rest);
+
+  return match !== null && offered.has(rest.slice(match[0].length));
 }
 
 /**
