@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.13.1
+
+### Patch Changes
+
+- When `agy` answers a turn with `Session not found` (`-32002`), the plugin now resumes the session, sets its model
+  and options again and sends the turn once more, instead of failing that turn and every later one until `agy` or
+  OpenCode restarted. `agy` refuses such a turn before running it, so it is sent only once.
+
 ## 0.13.0
 
 ### Minor Changes
