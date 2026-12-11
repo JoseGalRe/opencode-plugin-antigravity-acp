@@ -1,5 +1,20 @@
 # opencode-plugin-antigravity-acp
 
+## 0.14.0
+
+### Minor Changes
+
+- When `agy` asks you something with its own `ask_question` tool, OpenCode now shows it as its question form (choices,
+  several at once, or your own answer) and `agy` waits for your answer as long as it takes, with `agy` 1.5.29 or later.
+  Before, `agy` wrote the questions in the chat and was told to prefer plain text, since OpenCode's tools that wait
+  for you stop after 3 minutes. Without OpenCode's `question` tool, or for a form it cannot show, `agy` still asks in
+  the chat.
+
+### Patch Changes
+
+- `agy`'s own tool calls now show the file they work on (`edit_file`, `read_file`, `write_file`) or their command and
+  title (`run_command` and the rest) in OpenCode's tool rows, which were empty before.
+
 ## 0.13.1
 
 ### Patch Changes
