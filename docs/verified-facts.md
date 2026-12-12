@@ -17,13 +17,19 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   (2026-12-09) advertises `promptCapabilities.audio`, `sessionCapabilities.fork` and `mcpCapabilities.http`. 1.5.28
   (2026-12-10) answers `initialize` the same, plus `agentCapabilities.auth.logout` (not checked on 1.5.27), and offers
   the same models.
+- Checked 2026-12-12 against `agy acp` 1.5.30 with `@agentclientprotocol/sdk` 2.15.0. The raw ACP v1 `initialize`
+  reply and the decoded reply both list `resume`, `close`, `load`, `list`, `additionalDirectories` and `fork` under
+  `sessionCapabilities`. The SDK now exposes `session/set_title` in stable v1, but `agy` does not advertise `title`.
+  Keep receiving titles from `agy` rather than sending edits back. The raw reply also lacks `agentCapabilities.quota`.
+  Comparing the published 2.13.2 and 2.15.0 schemas, v1 elicitation is unchanged. The new `session/rewind` is
+  unstable and needs a cursor that permits rewind; `sessionCapabilities.fork` alone does not establish that.
 - `session/new` returns config options `model`, `thought_level` (`low`, `medium`, `high`, `xhigh`) and `mode`
   (`default`, `accept-edits`, `auto`, `plan`) (1.5.16). Models offered to this client in 1.5.20, 1.5.25 and 1.5.27:
   `gemini-4-neon`, `gemini-4-carbon`, `gemini-4-hydrogen`, three `gemini-pro-orchestrator*`, `claude-opus-5-5` and
   `claude-sonnet-5-5` (GPT-OSS, offered in 1.5.16, is gone). 1.3.0 offered Claude only to clients whose
   `clientInfo.name` was on an allowlist (Zed, Xcode, JetBrains; antigravity-cli issue #1318).
 - `session/new` also returns the plan in `_meta.antigravity.tier` (`{ name, id, upgradeUri }`), and each session sends
-  `usage_update` with `used` and the context window `size` (1,048,576). Nothing in ACP reports remaining quota.
+  `usage_update` with `used` and the context window `size` (1,048,576). This update does not report remaining quota.
 - `agy usage --json` (1.5.27, 2026-12-09) reports the account quota without opening a conversation or spending any:
   `command.data.groups[]` (`Gemini Models`, `Claude and GPT models`), each with `buckets[]` of `id` (`gemini-weekly`,
   `gemini-5h`, `3p-weekly`, `3p-5h`), `window` (`weekly`, `5h`), `remaining_fraction` (0 to 1) and `reset_time` (ISO;

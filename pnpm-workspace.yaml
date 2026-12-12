@@ -2,8 +2,6 @@ autoInstallPeers: true
 
 blockExoticSubdeps: true
 
-dedupePeers: true
-
 engineStrict: true
 
 # Set a minimum release age (in minutes) for packages to be considesred for installation.
