@@ -3,7 +3,7 @@
 Why the rules in AGENTS.md's "Terms of service" section are what they are. Revisit this file, and those rules, when
 Google answers on its forum (<https://discuss.ai.google.dev/c/antigravity/64>) or the terms change.
 
-## As of 2026-12-05
+## As of 2026-12-12
 
 The terms (<https://antigravity.google/terms/>, updated 2026-11-30) permit in §6 running the unmodified harness through
 its supported interfaces: an ACP interface, calling it as a tool or subagent, headless use, and configuring it through
@@ -11,14 +11,25 @@ its supported interfaces: an ACP interface, calling it as a tool or subagent, he
 bridge and the text the plugin appends to `agy`'s system prompt.
 
 They forbid using its OAuth tokens in third-party software, modifying or bypassing the runtime or repurposing it as a
-raw model proxy (an inference backend for an external agent loop), and sharing entitlements. A violation suspends
-Antigravity access only.
+raw model proxy (an inference backend for an external agent loop), and sharing entitlements. Section 6 says a
+violation may suspend Antigravity access, with an appeal path, without affecting the broader Google account.
+
+OpenCode's provider interface is an adapter here. New user input starts an ACP turn. An OpenCode tool result
+resumes the waiting turn; it is not a new inference request. `agy` owns the conversation and decides what to do
+next. See [the FAQ](https://antigravity.google/docs/faq/) and [the distinction between delegation and a model
+gateway](https://discuss.ai.google.dev/t/208315). The plugin's interactive-only policy is intentionally narrower
+than the examples in §6.
 
 §8 binds a user who picks a third-party model to that model's terms (Anthropic's commercial terms for Claude).
 
-The Gemini-only default rests on Google's forum reply (thread 197131, 2026-11-02), which called an ACP client with the
-plan's Gemini models compliant and reserved other models for Google's own surfaces. The new terms neither repeat nor
-withdraw it, and the thread's question about OpenCode stays unanswered.
+The Gemini-only default rests on a [forum reply](https://discuss.ai.google.dev/t/197131/3) (2026-11-02) that
+reserved other models for Google's own surfaces. The [current ACP guide](https://antigravity.google/docs/ide/extensions/acp/)
+says every ACP client receives the models available to the account. The catalog describes technical availability;
+it does not explicitly resolve the earlier guidance for personal subscriptions.
+
+In a [2026-12-08 support reply](https://discuss.ai.google.dev/t/210892/2) about a different OpenCode plugin,
+support confirmed ACP, MCP, custom agents, hooks and `systemPrompt.append` as supported mechanisms. It could
+neither attribute that user's suspension to a specific cause nor approve a particular integration.
 
 Google's Antigravity team (2026-12-01) sums up the rules for external tools: do not modify the harness, use ACP or
 `agy -p`, do not use internal APIs, do not pool accounts.

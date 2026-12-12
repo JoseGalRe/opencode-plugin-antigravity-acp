@@ -203,16 +203,16 @@ supported interfaces: wrapping it with a third-party interface over ACP, calling
 headless, and configuring it through "custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt
 extensions". It still forbids using Antigravity's credentials (OAuth tokens) in third-party software, modifying or
 bypassing the runtime, using the harness as a raw model proxy for an external agent loop or inference backend, and
-sharing entitlements. A violation now suspends your Antigravity access, with an appeal path, and does not touch the
-rest of your Google account. Google's Antigravity team summarized it as: do not modify the harness, use ACP or
-`agy -p`, do not use internal APIs, and do not pool accounts. Users still report suspensions after the change; Google
-said it would fix false positives.
+sharing entitlements. Under §6, a violation may suspend Antigravity access, with an appeal path, without affecting
+the rest of your Google account. [Support has confirmed the interfaces](https://discuss.ai.google.dev/t/210892/2),
+not individual plugins.
 
 The plugin keeps to that description:
 
 - It is an ACP client of the unmodified `agy acp`, and never touches `agy`'s credentials or backend.
 - `agy` keeps the agent loop: it runs its own tools, and OpenCode's tools reach it only as an MCP server that `agy`
-  calls when it decides to. The note on those tools goes through `agy`'s own system prompt extension.
+  calls when it decides to. A tool result resumes that same ACP turn. The note on those tools goes through `agy`'s
+  own system prompt extension.
 - Only your own interactive turns go to `agy`: titles and automatic compaction never reach it (a compaction you ask
   for runs `agy`'s `/compact`), and subagents and background generation with an `antigravity` model are refused.
   Scheduled or automated runs cannot be told apart from yours: do not point them at an `antigravity` model.
@@ -220,10 +220,10 @@ The plugin keeps to that description:
 **Models.** By default the plugin offers only Gemini models, although `agy` lists Claude too. A
 [reply on Google's forum](https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131)
 (2026-11-02) called an ACP client with "the Gemini models in your plan" compliant and reserved the others for Google's
-own surfaces. The new terms do not restrict models by interface: §8 only says that choosing a third-party model binds
-you to that model's terms ([Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms) for
-Claude). They neither repeat nor withdraw the forum reply, so other models are a gray area. `"models": "all"` lists and
-runs every model `agy` offers; you take that risk on yourself.
+own surfaces. The [current ACP guide](https://antigravity.google/docs/ide/extensions/acp/) says every client receives
+the models available to the account. That does not explicitly resolve the earlier guidance. Under §8, choosing a
+third-party model also binds you to that model's terms ([Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms)
+for Claude). `"models": "all"` lists and runs every model `agy` offers; you take that risk on yourself.
 
 None of this is a guarantee: the decision is Google's, and the risk is yours. Questions go to
 [Google's Antigravity forum](https://discuss.ai.google.dev/c/antigravity/64). A Gemini API key (`gemini-api-key`) is
