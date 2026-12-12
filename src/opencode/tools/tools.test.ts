@@ -307,6 +307,8 @@ describe('TOOLS_RULES', () => {
     expect(TOOLS_RULES).toContain('Never switch tools to bypass a restriction');
     expect(TOOLS_RULES).toContain('Never ask for secret values in chat');
     expect(TOOLS_RULES).toContain('rendering tools');
+    expect(TOOLS_RULES).toContain('without waiting for input, then ask which one with your own `ask_question`');
+    expect(TOOLS_RULES).toContain('Do not ask twice or replace a permission prompt');
     expect(TOOLS_RULES).toContain('reuse an existing source or index it once, then retrieve only relevant excerpts');
     expect(TOOLS_RULES).toContain('that tool’s description lists what its code can reach');
     expect(TOOLS_RULES).toContain('not to hand off your own work');

@@ -164,6 +164,18 @@ export type FormField =
  */
 export type QuestionForm = {
   /**
+   * The original field schemas, including the hidden write-in fields, for checking the final answer.
+   */
+  readonly properties: Readonly<Record<string, unknown>>;
+  /**
+   * Only the patterns the adapter can check with bounded work, compiled before asking.
+   */
+  readonly patterns: ReadonlyMap<string, RegExp>;
+  /**
+   * Keys that must be present in an accepted answer.
+   */
+  readonly required: readonly string[];
+  /**
    * The `questions` input of the call, one per field, in the form's order.
    */
   readonly questions: readonly OpenCodeQuestion[];

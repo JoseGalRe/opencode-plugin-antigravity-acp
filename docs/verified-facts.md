@@ -80,10 +80,34 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   questions.`) and one field per question: `q<n>` a `string` with `oneOf: [{ const: '1', title: 'A' }, …]`, or for a
   multi-select an `array` with `items.anyOf` of the same; and `q<n>_other`, a free-text `string` ("Optional free-form
   answer to: …"). The answer's values reach the model as titles, a field and its `_other` joined (`A, B`).
-- No time limit: an `accept` sent after 205 s ended the call `completed` and the turn went on.
+- An `accept` sent after 205 s ended the call `completed` and the turn went on, beyond the MCP tool deadline.
 - `decline` reaches the model as `User Skipped` for every question. A JSON-RPC error makes `agy` ask in the chat
   instead, as without the capability: the turn ends `end_turn` with the questions as text (`Pick a letter\n- [1] A\n-
   [2] B`), and `ask_question`'s `tool_call` never settles.
+
+### MCP elicitation in ACP sessions
+
+Checked 2026-12-12 with `agy acp` 1.5.30, ACP v1, `gemini-4-neon`, a fresh session per check and an `opencode`
+stdio server passed in `session/new`. The server's single tool asked for a synthetic A/B choice and then a URL
+interaction (`https://example.invalid/`, never opened) via MCP `elicitation/create` during the same `tools/call`.
+
+- `agy` negotiated MCP `2025-11-25`, advertising `roots` and `elicitation: { form: {}, url: {} }`. With either
+  `form` alone or both `form` and `url` advertised by the ACP client, it answered both MCP requests with `cancel`
+  within milliseconds. Neither produced an ACP elicitation. In the second check we inspected the incoming ACP
+  messages before SDK decoding; `agy`'s own `ask_question` in that same turn **did** produce `elicitation/create`
+  with `q1` and `q1_other`.
+- There was no open MCP elicitation to hold past 180 s. This does not establish that a pending question pauses a
+  tool deadline, or how a server configured outside ACP behaves. The 1.5.28 changelog entry about unbounded
+  interactive root prompts does not establish forwarding over ACP.
+- `node scripts/smoke-agy.ts` reported `oauth-personal`, `gemini-api-key` and `agent-platform` as authentication
+  methods. No sign-in or account change was attempted. This does not establish URL or request-scoped elicitation
+  during authentication.
+
+In a separate turn with the same CLI and model, we appended the plugin's `TOOLS_RULES` and offered a stand-in
+`render` tool. Asked in Spanish to show two button previews and wait for a choice, without naming a tool, `agy`
+completed two render calls with `awaitAnswer: false`, then asked one two-option question via ACP. The adapter sent
+`accept` for a simulated selection after 185 s. `ask_question` completed and the turn ended with `end_turn`.
+No MCP call was waiting during those 185 s. This checks tool selection and the ACP wait, not the editor's UI.
 
 ### The process
 

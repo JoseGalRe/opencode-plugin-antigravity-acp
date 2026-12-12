@@ -86,13 +86,27 @@ Not a bridged tool: `agy` keeps its own `ask_question`, and the client advertise
 tool (`questionFormOf` in `src/opencode/elicitation/`) and hands it to the turn runner like a bridged call, with
 `replaces` naming `agy`'s `ask_question` call: that call is settled when the `question` call is streamed (or never
 streamed, if it comes later), so the model call parks. The resuming model call's `question` result becomes the form's
-answer (`elicitationAnswer`): labels back to their values, a typed answer to the field's `_other`, a failed call
-`cancel`. The ACP request has no time limit, unlike an MCP call.
+answer (`elicitationAnswer`): labels back to their values, a typed answer to the field's `_other`. The MCP deadline
+does not apply, but the parked turn still expires after an hour.
+
+The adapter shows constraints and defaults as hints. Only the user's choices count: all questions returned as
+`Unanswered` means `decline`; a dismissed or failed call means `cancel`. A partial answer must include every required
+field. Invalid input cancels the whole form rather than silently dropping a value or returning an invalid `accept`.
+Checks cover choices, selection counts, numeric bounds, Unicode code point lengths, dates, date-times, email, absolute
+URIs and simple patterns. Only anchored patterns up to 256 characters with simple literals or character classes and
+at most one trailing repetition are compiled. More complex expressions go through the unsupported-form path instead
+of running an unbounded regular expression in the editor.
 
 The runtime refuses the form with an error, so `agy` asks in the chat as before, when the ACP session has no OpenCode
 session, `question` is not among the session's bridged tools, or the form holds a field `question` cannot ask (an
 array without choices, an unknown type). The rules tell `agy` to ask with `ask_question` rather than the bridged
-`question`, which would stop at 3 minutes.
+`question`, which would stop at 3 minutes. For a simple visual decision the rules suggest finishing the preview
+call first, then using `ask_question` for the choice. A tool that collects the decision itself needs no second
+question. Neither path replaces permission checks. Keep credentials in dedicated private input, never in a question.
+
+The plugin advertises only `elicitation.form` and needs the session to route it. Do not infer support for forwarding
+an MCP server's requests from the capabilities `agy` advertises to that server: see
+[MCP elicitation in ACP sessions](verified-facts.md#mcp-elicitation-in-acp-sessions).
 
 ## Edge cases, as built
 

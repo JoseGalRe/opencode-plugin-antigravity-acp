@@ -774,6 +774,34 @@ describe("agy's questions", () => {
     expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
   });
 
+  it.each([
+    ['Unanswered', '{"action":"decline"}'],
+    ['11', '{"action":"cancel"}'],
+    ['10', '{"action":"accept","content":{"count":10}}'],
+  ])('returns the checked response to agy after resuming a bounded question with %s', async (answer, expected) => {
+    const asking = askingModel();
+    const schema = {
+      type: 'object',
+      required: ['count'],
+      properties: { count: { type: 'integer', title: 'Count', maximum: 10 } },
+    };
+
+    const first = ask(`ask-question:${JSON.stringify(schema)}`, 'ses_count');
+    const question = bridgedCall(await collect((await asking.doStream(first)).stream));
+
+    const answered = answerQuestion(
+      first,
+      String(question?.toolCallId),
+      {
+        type: 'text',
+        value: `User has answered your questions: "Count (Required; Maximum: 10)"="${answer}". You can now continue with the user's answers in mind.`,
+      },
+      'ses_count',
+    );
+
+    expect(text(await collect((await asking.doStream(answered)).stream))).toBe(`answer: ${expected}`);
+  });
+
   it('cancels the form when the user dismisses the question', async () => {
     const asking = askingModel();
     const first = ask('ask-question', 'ses_dismiss');

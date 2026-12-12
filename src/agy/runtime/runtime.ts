@@ -302,7 +302,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   }
 
   // A form `agy` asks the user (its `ask_question`) goes to OpenCode's `question` tool as a call of the session's turn,
-  // with no time limit; refused, `agy` asks in the chat instead.
+  // outside the MCP deadline but still subject to the parked turn's TTL; refused, `agy` asks in the chat instead.
   async function elicit(request: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse> {
     const sessionId: unknown = 'sessionId' in request ? request.sessionId : undefined;
     const toolCallId: unknown = 'toolCallId' in request ? request.toolCallId : undefined;

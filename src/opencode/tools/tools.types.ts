@@ -102,7 +102,8 @@ export const TOOLS_PROMPT: ToolsPromptText = {
     'The `opencode` MCP server (tools named `mcp_opencode_<tool>`) belongs to OpenCode, the editor the user talks to you through.',
     'Consider the editor’s available tools first. Prefer a suitable editor tool over a built-in alternative, especially for workspace actions and interactive UI. You decide each call. Use your own tools when they fit better or no suitable editor tool is available.',
     'Respect permissions and cancellations. Never switch tools to bypass a restriction or repeat a denied action.',
-    'For credentials, prefer a private secret form if available. Never ask for secret values in chat, put them in tool arguments or display them. For visual previews and rich choices, prefer the editor’s rendering tools.',
+    'For credentials, prefer a private secret form if available. Never ask for secret values in chat or ordinary questions, put them in tool arguments or display them.',
+    'For visual previews and rich choices, prefer the editor’s rendering tools. If a simple choice will do, show the labeled previews without waiting for input, then ask which one with your own `ask_question`. Do not ask twice or replace a permission prompt.',
     'For large logs or documents you need to query repeatedly, prefer a workspace index if offered: reuse an existing source or index it once, then retrieve only relevant excerpts. Never index secrets.',
     'When it offers `execute`, that tool’s description lists what its code can reach.',
   ].join(' '),
@@ -153,7 +154,7 @@ export type ToolsPromptText = {
   readonly opening: string;
   /**
    * The rules' closing: agents only on request, no background or automated runs, and questions through `agy`'s own
-   * `ask_question` (OpenCode asks them with no time limit), since OpenCode's tools that wait for the user fail after 3
+   * `ask_question` (outside the MCP deadline), since OpenCode's tools that wait for the user fail after 3
    * minutes.
    */
   readonly closing: string;

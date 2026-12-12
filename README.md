@@ -141,7 +141,8 @@ must be on your `PATH`.
    denials and cancellations; prefer a workspace index, if offered, for repeated questions
    about large logs or documents; use agents only when you ask for one; create no schedules,
    automations or other background runs; and ask you questions with its own `ask_question`, which OpenCode shows as
-   its question form (below).
+   its question form (below). For a simple choice between visual previews, the note suggests showing the labeled
+   previews first, without waiting for input, then asking which one you prefer.
 2. **The Code Mode catalog, in `execute`'s description**, when Code Mode's `execute` is among the tools: one line per
    group of tools its code can reach (`- mdn_mozilla: get-compat, get-doc, search`), and how to find the rest with
    `await search("<words>")`. It is read from OpenCode each time a conversation starts or resumes.
@@ -162,9 +163,12 @@ tokens, by default), dropping descriptions first, then whole groups; `toolsPromp
   It covers the tools OpenCode offers directly, not those inside Code Mode's `execute`.
 
 **Questions.** When `agy` asks you something with its own `ask_question` tool, OpenCode shows it as its question form
-(choices, several at once, or your own answer) and `agy` waits for your answer as long as it takes. This needs `agy`
-1.5.29 or later and OpenCode's `question` tool among the tools passed to `agy` (not left out with `excludeTools`);
+(choices, several at once, or your own answer). The MCP deadline does not apply; the plugin drops a parked turn
+after an hour. This needs `agy` 1.5.29 or later and OpenCode's `question` tool among the tools passed to `agy`
+(not left out with `excludeTools`);
 otherwise, or for a form OpenCode cannot show, `agy` writes the question in the chat and you answer with a message.
+Defaults are hints; the plugin never picks one for you. Skipping every question declines the form. Dismissing it,
+leaving a required answer out of a partial reply or giving an invalid answer cancels it. Keep secrets out of questions.
 
 **The 3-minute limit.** `agy` stops waiting for an MCP tool after 3 minutes. A tool OpenCode takes longer to answer (a
 subagent, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
@@ -281,8 +285,8 @@ model's context window is taken from what `agy` reports during a turn and saved 
 ## Limits and roadmap
 
 - **Plans, modes and slash commands** that `agy` sends are not shown yet.
-- **File access, terminals and questions** (ACP elicitation) are left to `agy`; serving them from OpenCode would put
-  its diffs and prompts in OpenCode's UI.
+- **File access and terminals** stay with `agy`. [Questions](#opencodes-tools-in-antigravity) use ACP forms in a
+  session; the plugin does not handle URL elicitation or requests outside a session.
 - **Output limit is an assumption** (65,536 tokens): `agy` does not report it. The context window is assumed to be
   1,048,576 tokens only until a model has run a turn; then the window `agy` reports is used.
 

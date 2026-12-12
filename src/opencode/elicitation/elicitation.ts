@@ -1,3 +1,5 @@
+import { regexes } from 'zod';
+
 import { HEADER_LIMIT, QUESTION_RESULT } from './elicitation.types.ts';
 
 import type { CallToolResult } from '../../mcp/bridge/bridge.types.ts';
@@ -16,6 +18,27 @@ import type { CreateElicitationRequest, CreateElicitationResponse } from '@agent
  * The end of the key of a field that takes a free-text answer to the field before it (`q1_other` for `q1`).
  */
 const OTHER_SUFFIX = '_other';
+
+/**
+ * Only compile anchored sequences of simple atoms with at most one repetition, at the end.
+ * A pattern supplied by an agent must not be able to tie up the editor with exponential backtracking.
+ */
+const SIMPLE_PATTERN = /^\^(?:[a-zA-Z0-9 _/-]|\\[dws]|\[[a-zA-Z0-9 _/-]+\])+(?:[+*?]|\{\d{1,3}(?:,\d{0,3})?\})?\$$/u;
+
+/**
+ * Constraints to show alongside the prompt. Defaults are suggestions, never answers on the user's behalf.
+ */
+const HINTS = {
+  minimum: 'Minimum',
+  maximum: 'Maximum',
+  minLength: 'Minimum length',
+  maxLength: 'Maximum length',
+  minItems: 'Minimum selections',
+  maxItems: 'Maximum selections',
+  format: 'Format',
+  pattern: 'Pattern',
+  default: 'Default',
+} as const;
 
 /**
  * The choices a `boolean` field is asked with, `true` first.
@@ -46,13 +69,20 @@ export function questionFormOf(request: CreateElicitationRequest): QuestionForm 
     return undefined;
   }
 
-  const properties = fieldOf(fieldOf(request, 'requestedSchema'), 'properties');
+  const schema = fieldOf(request, 'requestedSchema');
+  const properties = fieldOf(schema, 'properties');
+  const required: unknown = fieldOf(schema, 'required') ?? [];
 
-  if (!isRecord(properties)) {
+  if (
+    !isRecord(properties) ||
+    !Array.isArray(required) ||
+    !required.every((key: unknown): key is string => typeof key === 'string' && Object.hasOwn(properties, key))
+  ) {
     return undefined;
   }
 
   const keys = Object.keys(properties);
+  const patterns = new Map<string, RegExp>();
 
   const others = new Set(
     keys.filter((key) => key.endsWith(OTHER_SUFFIX) && hasChoices(properties[key.slice(0, -OTHER_SUFFIX.length)])),
@@ -62,22 +92,50 @@ export function questionFormOf(request: CreateElicitationRequest): QuestionForm 
   const fields: FormField[] = [];
 
   for (const key of keys) {
+    const property = properties[key];
+    const pattern = fieldOf(property, 'pattern');
+
+    if (pattern != null) {
+      if (typeof pattern !== 'string' || pattern.length > 256 || !SIMPLE_PATTERN.test(pattern)) {
+        return undefined;
+      }
+
+      try {
+        patterns.set(key, new RegExp(pattern, 'u'));
+      } catch {
+        // Bad character ranges or reversed repetition bounds.
+        return undefined;
+      }
+    }
+
     if (others.has(key)) {
+      if (fieldOf(property, 'type') !== 'string' || hasChoices(property)) {
+        return undefined;
+      }
+
       continue;
     }
 
-    const schema = properties[key];
-    const field = formFieldOf(key, schema, others.has(`${key}${OTHER_SUFFIX}`) ? `${key}${OTHER_SUFFIX}` : undefined);
+    const field = formFieldOf(key, property, others.has(`${key}${OTHER_SUFFIX}`) ? `${key}${OTHER_SUFFIX}` : undefined);
 
     if (!field) {
       return undefined;
     }
 
+    if ('choices' in field) {
+      // OpenCode returns labels, not indexes. Empty, repeated or reserved labels cannot round-trip.
+      const labels = new Set(field.choices.map(({ label }) => label));
+
+      if (labels.size !== field.choices.length || labels.has('') || labels.has(QUESTION_RESULT.unanswered)) {
+        return undefined;
+      }
+    }
+
     fields.push(field);
-    questions.push(questionOf(field, schema, request.message, questions.length + 1));
+    questions.push(questionOf(field, property, request.message, questions.length + 1, required.includes(key)));
   }
 
-  return fields.length > 0 ? { questions, fields } : undefined;
+  return fields.length > 0 ? { questions, fields, properties, required, patterns } : undefined;
 }
 
 /**
@@ -89,7 +147,8 @@ export function questionFormOf(request: CreateElicitationRequest): QuestionForm 
  * @param form The form the questions were built from.
  * @param result What the `question` tool returned.
  *
- * @returns `accept` with the content, or `cancel`.
+ * @returns `accept` for a complete valid answer, `decline` when the user skipped every question, or `cancel` on
+ * dismissal, invalid input or failure.
  */
 export function elicitationAnswer(form: QuestionForm, result: CallToolResult): CreateElicitationResponse {
   if (result.isError) {
@@ -102,16 +161,80 @@ export function elicitationAnswer(form: QuestionForm, result: CallToolResult): C
   if (!answers) {
     const fallback = form.fields.map(freeTextKey).find((key) => key !== undefined);
 
-    return fallback === undefined ? { action: 'cancel' } : { action: 'accept', content: { [fallback]: text } };
+    return fallback === undefined ? { action: 'cancel' } : checkedAnswer(form, { [fallback]: text });
   }
 
-  const content: FormContent = {};
+  if (answers.every((answer) => answer === QUESTION_RESULT.unanswered)) {
+    return { action: 'decline' };
+  }
+
+  const entries: [string, FormContent[string]][] = [];
 
   for (const [index, field] of form.fields.entries()) {
-    Object.assign(content, contentOf(field, answers[index]));
+    const values = contentOf(field, answers[index]);
+
+    if (!values) {
+      return { action: 'cancel' };
+    }
+
+    entries.push(...Object.entries(values));
+  }
+
+  return checkedAnswer(form, Object.fromEntries(entries));
+}
+
+function checkedAnswer(form: QuestionForm, content: FormContent): CreateElicitationResponse {
+  if (!form.required.every((key) => Object.hasOwn(content, key))) {
+    return { action: 'cancel' };
+  }
+
+  for (const [key, value] of Object.entries(content)) {
+    if (!fits(form.properties[key], value, form.patterns.get(key))) {
+      return { action: 'cancel' };
+    }
   }
 
   return { action: 'accept', content };
+}
+
+function fits(schema: unknown, value: FormContent[string], pattern: RegExp | undefined): boolean {
+  if (typeof value === 'boolean') {
+    return true;
+  }
+
+  if (typeof value === 'number') {
+    return inRange(value, fieldOf(schema, 'minimum'), fieldOf(schema, 'maximum'));
+  }
+
+  if (Array.isArray(value)) {
+    return inRange(value.length, fieldOf(schema, 'minItems'), fieldOf(schema, 'maxItems'));
+  }
+
+  // JSON Schema counts code points, not UTF-16 units or grapheme clusters.
+  const length = Array.from(value).length;
+
+  if (!inRange(length, fieldOf(schema, 'minLength'), fieldOf(schema, 'maxLength')) || (pattern && !pattern.test(value))) {
+    return false;
+  }
+
+  const format = fieldOf(schema, 'format');
+
+  switch (format) {
+    case 'date':
+      return regexes.date.test(value);
+    case 'date-time':
+      return regexes.datetime({ offset: true }).test(value);
+    case 'email':
+      return regexes.email.test(value);
+    case 'uri':
+      return !/\s/u.test(value) && URL.canParse(value);
+    default:
+      return format == null;
+  }
+}
+
+function inRange(value: number, min: unknown, max: unknown): boolean {
+  return (typeof min !== 'number' || value >= min) && (typeof max !== 'number' || value <= max);
 }
 
 function formFieldOf(key: string, schema: unknown, other: string | undefined): FormField | undefined {
@@ -121,7 +244,11 @@ function formFieldOf(key: string, schema: unknown, other: string | undefined): F
     case 'string': {
       const choices = choicesOf(schema);
 
-      return choices ? { kind: 'single', key, choices, other } : { kind: 'text', key, type };
+      if (choices) {
+        return { kind: 'single', key, choices, other };
+      }
+
+      return fieldOf(schema, 'oneOf') == null && fieldOf(schema, 'enum') == null ? { kind: 'text', key, type } : undefined;
     }
 
     case 'array': {
@@ -150,12 +277,30 @@ function formFieldOf(key: string, schema: unknown, other: string | undefined): F
  * a title and a description of its own gets both; one that holds only its question (`agy`'s) is numbered instead, so
  * the question shows once.
  */
-function questionOf(field: FormField, schema: unknown, message: string, number: number): OpenCodeQuestion {
+function questionOf(field: FormField, schema: unknown, message: string, number: number, required: boolean): OpenCodeQuestion {
   const title = firstText(fieldOf(schema, 'title'));
   const description = firstText(fieldOf(schema, 'description'));
 
   const labelled = title !== undefined && description !== undefined && title !== description;
-  const question = (labelled ? description : (title ?? description ?? firstText(message))) ?? field.key;
+  const prompt = (labelled ? description : (title ?? description ?? firstText(message))) ?? field.key;
+  const hints = required ? ['Required'] : [];
+
+  for (const [key, name] of Object.entries(HINTS)) {
+    const value = fieldOf(schema, key);
+
+    if (key === 'default' && value != null && 'choices' in field) {
+      const defaults: unknown[] = Array.isArray(value) ? value : [value];
+      const labels = field.choices.filter((choice) => defaults.includes(choice.value)).map(({ label }) => label);
+
+      if (labels.length > 0) {
+        hints.push(`${name}: ${labels.join(', ')}`);
+      }
+    } else if (value != null) {
+      hints.push(`${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
+    }
+  }
+
+  const question = hints.length > 0 ? `${prompt} (${hints.join('; ')})` : prompt;
   const label = labelled ? title : `Question ${number}`;
   const header = label.length > HEADER_LIMIT ? `${label.slice(0, HEADER_LIMIT - 1)}…` : label;
 
@@ -220,10 +365,10 @@ function choicesOf(schema: unknown): FieldChoice[] | undefined {
 /**
  * Reads each question's answer out of the `question` tool's text (`QUESTION_RESULT`), knowing the questions in order.
  *
- * @returns The answers, `''` for an unanswered question, or `undefined` when the text is in another shape.
+ * @returns The answers including OpenCode's skipped markers, or `undefined` for another shape.
  */
 function answersOf(text: string, questions: readonly OpenCodeQuestion[]): string[] | undefined {
-  const { prefix, suffix, unanswered } = QUESTION_RESULT;
+  const { prefix, suffix } = QUESTION_RESULT;
 
   if (!text.startsWith(prefix) || !text.endsWith(suffix)) {
     return undefined;
@@ -249,17 +394,15 @@ function answersOf(text: string, questions: readonly OpenCodeQuestion[]): string
       return undefined;
     }
 
-    const answer = rest.slice(0, end);
-
-    answers.push(answer === unanswered ? '' : answer);
+    answers.push(rest.slice(0, end));
     rest = rest.slice(end + (next ? 3 : 1));
   }
 
   return answers;
 }
 
-function contentOf(field: FormField, answer: string | undefined): FormContent {
-  if (!answer) {
+function contentOf(field: FormField, answer: string | undefined): FormContent | undefined {
+  if (!answer || answer === QUESTION_RESULT.unanswered) {
     return {};
   }
 
@@ -267,11 +410,19 @@ function contentOf(field: FormField, answer: string | undefined): FormContent {
     case 'single': {
       const choice = field.choices.find(({ label }) => label === answer);
 
-      return choice ? { [field.key]: choice.value } : { [field.other ?? field.key]: answer };
+      if (choice) {
+        return { [field.key]: choice.value };
+      }
+
+      return field.other === undefined ? undefined : { [field.other]: answer };
     }
 
     case 'multiple': {
       const { picked, rest } = pickChoices(answer, field.choices);
+
+      if ((rest !== '' && field.other === undefined) || new Set(picked).size !== picked.length) {
+        return undefined;
+      }
 
       return {
         ...(picked.length > 0 ? { [field.key]: picked } : {}),
@@ -280,7 +431,7 @@ function contentOf(field: FormField, answer: string | undefined): FormContent {
     }
 
     case 'boolean': {
-      return answer === 'Yes' || answer === 'No' ? { [field.key]: answer === 'Yes' } : {};
+      return answer === 'Yes' || answer === 'No' ? { [field.key]: answer === 'Yes' } : undefined;
     }
 
     default: {
@@ -289,9 +440,9 @@ function contentOf(field: FormField, answer: string | undefined): FormContent {
       }
 
       const value = Number(answer);
-      const valid = field.type === 'integer' ? Number.isInteger(value) : Number.isFinite(value);
+      const valid = field.type === 'integer' ? Number.isSafeInteger(value) : Number.isFinite(value);
 
-      return valid ? { [field.key]: value } : {};
+      return valid && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?$/u.test(answer.trim()) ? { [field.key]: value } : undefined;
     }
   }
 }
