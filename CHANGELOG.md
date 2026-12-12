@@ -1,5 +1,22 @@
 # opencode-plugin-antigravity-acp
 
+## 0.15.0
+
+### Minor Changes
+
+- In new conversations, the default tool instructions encourage `agy` to consider suitable OpenCode tools first.
+  These include private input for secrets, visual previews and a reusable index for repeated questions about large
+  documents. `agy` still chooses each tool and respects permissions and cancellations.
+- For a simple choice between previews, `agy` can show them first and ask you to choose in OpenCode's question
+  form. The preview finishes before you decide, so the three-minute MCP deadline does not cut your choice short.
+  The plugin keeps a parked turn for up to an hour.
+
+### Patch Changes
+
+- Question forms now show constraints and suggested defaults. The plugin checks your answers before sending them
+  to `agy` and cancels invalid replies instead of accepting incomplete or out-of-range values. Skipping every
+  question declines the form.
+
 ## 0.14.0
 
 ### Minor Changes
