@@ -20,6 +20,13 @@ next. See [the FAQ](https://antigravity.google/docs/faq/) and [the distinction b
 gateway](https://discuss.ai.google.dev/t/208315). The plugin's interactive-only policy is intentionally narrower
 than the examples in §6.
 
+**Tool preference.** Neither §6 nor the FAQ sets a priority between built-in tools and an MCP server. We interpret
+an advisory preference for suitable editor tools through the advertised prompt extension as supported customization,
+not approval of this specific implementation. `agy` chooses whether and how to call them, may use its own tools,
+and receives results in the original ACP turn. The client must not substitute a different tool for a denied call,
+replay it elsewhere, export credentials or take over planning. MCP permissions and a native tool's permissions
+are distinct. Only enable tools you trust with the selected data and operations.
+
 §8 binds a user who picks a third-party model to that model's terms (Anthropic's commercial terms for Claude).
 
 The Gemini-only default rests on a [forum reply](https://discuss.ai.google.dev/t/197131/3) (2026-11-02) that

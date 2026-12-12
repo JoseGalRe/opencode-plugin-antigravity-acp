@@ -137,7 +137,9 @@ must be on your `PATH`.
 
 1. **A short note at the end of `agy`'s system prompt**, sent once per conversation (`agy` keeps it, never with your
    messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through; prefer
-   them only where `agy` has no equivalent of its own; use agents only when you ask for one; create no schedules,
+   suitable editor tools first, especially private secret forms, visual previews and workspace actions; respect
+   denials and cancellations; prefer a workspace index, if offered, for repeated questions
+   about large logs or documents; use agents only when you ask for one; create no schedules,
    automations or other background runs; and ask you questions with its own `ask_question`, which OpenCode shows as
    its question form (below).
 2. **The Code Mode catalog, in `execute`'s description**, when Code Mode's `execute` is among the tools: one line per

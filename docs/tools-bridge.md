@@ -48,8 +48,10 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
 - **The rules**, appended to `agy`'s system prompt: a **new** ACP session that gets the bridge also gets
   `_meta.antigravity.systemPrompt.append` on `session/new`, when `agy` advertises it in `initialize`
   (`agentCapabilities._meta.antigravity.systemPrompt.append`). By default `TOOLS_RULES` in `src/opencode/tools/`,
-  the same fixed text for every session: the opening (prefer these tools only where `agy` has no equivalent, keep its
-  own for files, search, commands and the web; `execute`'s description lists what its code reaches) and the closing
+  the same fixed text for every session: the opening (consider suitable editor tools first, respect denials,
+  use private input for secrets, rendering for previews and rich choices, and an available workspace index for repeated
+  queries over large logs or documents, retrieving excerpts rather than whole sources; `execute`'s description
+  lists what its code reaches) and the closing
   (agents only on request, no background or automated runs, questions through `agy`'s own `ask_question`, given the 3-minute limit). Never on
   `session/resume` or `session/load` (the session keeps the text, and resending adds a copy), never for the catalog
   read, never without the bridge.
@@ -71,6 +73,11 @@ prompt, instructions or conversation; MCP server `instructions` do not reach the
 steering. Why mixed: the appended text is frozen at `session/new`, so a catalog there would miss tools that register
 late (22 at setup, 55 after 20 s); the rules never change, and both channels reach the model whole (see
 `docs/verified-facts.md`).
+
+Indexing is a tool capability, not a second conversation. The plugin neither copies previous turns into an index
+nor runs a command through another tool on its own. The agent chooses the source and queries under the same
+permissions as other bridged calls. Only offer an index whose storage and access scope suit the workspace.
+The note is conditional: it registers no tools and assumes no particular provider or tool ID.
 
 ## Questions: `agy`'s `ask_question` as OpenCode's `question` (decided 2026-12-11)
 

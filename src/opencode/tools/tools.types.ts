@@ -93,21 +93,24 @@ export type BridgeToolResult = {
  * The fixed texts the plugin gives `agy` about OpenCode's tools: the rules appended to its system prompt for a session
  * with the bridge (`opening` and `closing`, `_meta.antigravity.systemPrompt.append` on `session/new`), and the fixed
  * lines of the Code Mode catalog in `execute`'s description (`codemode` and `search`). Binding (terms of service): they
- * point `agy` to OpenCode's tools only where `agy` has no equivalent of its own, never ask it to hand its work to
+ * leave tool choice and the agent loop with `agy`, never ask it to hand its work to
  * OpenCode, and carry nothing of OpenCode's system prompt, instructions or conversation. The catalog's group lines come
  * from OpenCode's tool registry.
  */
 export const TOOLS_PROMPT: ToolsPromptText = {
   opening: [
     'The `opencode` MCP server (tools named `mcp_opencode_<tool>`) belongs to OpenCode, the editor the user talks to you through.',
-    'Prefer its tools only where you have no equivalent of your own; for files, search, running commands and the web, keep using your own tools.',
+    'Consider the editor’s available tools first. Prefer a suitable editor tool over a built-in alternative, especially for workspace actions and interactive UI. You decide each call. Use your own tools when they fit better or no suitable editor tool is available.',
+    'Respect permissions and cancellations. Never switch tools to bypass a restriction or repeat a denied action.',
+    'For credentials, prefer a private secret form if available. Never ask for secret values in chat, put them in tool arguments or display them. For visual previews and rich choices, prefer the editor’s rendering tools.',
+    'For large logs or documents you need to query repeatedly, prefer a workspace index if offered: reuse an existing source or index it once, then retrieve only relevant excerpts. Never index secrets.',
     'When it offers `execute`, that tool’s description lists what its code can reach.',
   ].join(' '),
   closing: [
     'Use `subagent` and other agents only when the user asks for one, not to hand off your own work.',
     'Do not create schedules, automations or other background or automated runs.',
-    'To ask the user something, use your own `ask_question` tool, not OpenCode’s `question`:',
-    'OpenCode shows it and waits for the answer, while its tools that wait for the user (cards, forms) fail after 3 minutes.',
+    'For ordinary questions use your own `ask_question` tool: OpenCode shows its question form and waits for the answer.',
+    'MCP calls waiting for the user (cards, forms) fail after 3 minutes.',
   ].join(' '),
   codemode: 'The code can also call these tools through `tools.<path>`:',
   search: [
