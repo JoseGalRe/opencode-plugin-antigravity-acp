@@ -20,6 +20,12 @@ Only `agy` talks to Google.
 > **Status: early development.** It is tested against a stand-in for `agy`, and inside a real OpenCode 2.5.0 with the
 > real `agy` 1.5.27 and `antigravity/gemini-4-hydrogen`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+  <img src="docs/assets/architecture-dark.svg" width="900" alt="opencode-plugin-antigravity-acp architecture: OpenCode and the ACP client plugin talk locally to the official agy acp subprocess over stdio JSON-RPC and the opencode MCP Unix socket; only agy connects over HTTPS to Google Antigravity" />
+</picture>
+
 **Contents:** [Requirements](#requirements) · [Install](#install) · [Options](#options) ·
 [What you get](#what-you-get) · [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity) ·
 [Your quota](#your-quota) · [Terms of service](#terms-of-service) · [How it works](#how-it-works) ·
@@ -237,35 +243,13 @@ the path Google recommends for using Gemini directly from third-party agents.
 
 ## How it works
 
-The plugin runs inside OpenCode and talks to `agy acp`, a subprocess on your machine, over stdio with JSON-RPC. One
-turn:
-
-```text
-You        OpenCode          Plugin (ACP client)      agy acp (subprocess)     Google Antigravity
- |            |                       |                        |                       |
- |-- message ->                       |                        |                       |
- |            |-- doStream ---------->|                        |                       |
- |            |   (session, variant)  |  (starts on 1st turn,  |                       |
- |            |                       |   shared by projects)  |                       |
- |            |                       |-- session/new -------->|  (or session/resume)  |
- |            |                       |-- set_config_option -->|  (model, thought)     |
- |            |                       |-- session/prompt ----->|                       |
- |            |                       |                        |-- model calls ------->|
- |            |                       |                        |  (agy's own sign-in)  |
- |            |                       |  [while agy works]     |                       |
- |            |                       |<-- session/update -----|                       |
- |            |<-- reasoning, text, --|  (thoughts, text,      |                       |
- |            |    completed tools    |   tool calls)          |                       |
- |            |                       |                        |                       |
- |            |                       |  [if agy asks permission]                      |
- |            |                       |<-- request_permission -|                       |
- |            |<-- check rules -------|                        |                       |
- |            |-- allow / deny ------>|                        |                       |
- |            |                       |-- selected option ---->|                       |
- |            |                       |                        |                       |
- |            |                       |<-- stopReason, usage --|                       |
- |            |<-- finish + usage ----|                        |                       |
-```
+The plugin runs inside OpenCode and talks to `agy acp`, a subprocess on your machine, over stdio with JSON-RPC. On a
+turn, OpenCode calls `doStream` with your new message and variant; the plugin starts `agy acp` if needed, opens or
+resumes the session (`session/new` or `session/resume`), applies model and thinking options (`set_config_option`), and
+sends `session/prompt`. While `agy` runs its own agent loop against Google Antigravity, `session/update` notifications
+stream thoughts, text and completed tool calls back to OpenCode; `request_permission` prompts are checked against
+OpenCode's permission rules, and any `opencode` MCP tool calls run inside OpenCode over the local Unix socket bridge
+before the turn finishes with `stopReason` and token usage.
 
 **Only `agy` talks to Google.** The plugin has no Google or Antigravity URL and makes no network request to them (a
 lint rule rejects network modules in `src/`); sign-in, tokens, model calls and telemetry stay inside `agy`, as when you

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 276" role="img" aria-label="opencode-plugin-antigravity-acp architecture: OpenCode and the ACP client plugin exchange session prompts, streaming updates, permissions, opencode MCP tool calls, and usage locally with the official agy acp subprocess; only agy connects over HTTPS to Google Antigravity">
+  <title>opencode-plugin-antigravity-acp architecture</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#eef2ff"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .flow-fwd { stroke-dasharray: 6 6; animation: flowFwd 1.3s linear infinite; }
+      .flow-rev { stroke-dasharray: 6 6; animation: flowRev 1.3s linear infinite; }
+      @keyframes flowFwd { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+      @keyframes flowRev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 24; } }
+      @media (prefers-reduced-motion: reduce) { .flow-fwd, .flow-rev { animation: none; } }
+    </style>
+  </defs>
+
+  <rect width="900" height="276" rx="16" fill="url(#bg)"/>
+  <rect x="0.5" y="0.5" width="899" height="275" rx="15.5" fill="none" stroke="#0f172a" stroke-opacity="0.1"/>
+
+  <!-- Card 1: OpenCode + Plugin -->
+  <rect x="20" y="20" width="204" height="182" rx="13" fill="#ffffff" stroke="#2563eb" stroke-opacity="0.34"/>
+  <rect x="34" y="34" width="28" height="28" rx="7" fill="#2563eb" fill-opacity="0.12"/>
+  <path d="M43 43l-4 5 4 5m10-10l4 5-4 5m-6 1l2-12" fill="none" stroke="#2563eb" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="70" y="47" class="sans" font-size="14.5" font-weight="700" fill="#0f172a">OpenCode</text>
+  <text x="70" y="61" class="sans" font-size="11" fill="#1d4ed8">Editor UI + plugin</text>
+
+  <rect x="34" y="78" width="176" height="50" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-opacity="0.22"/>
+  <text x="122" y="99" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#1e3a8a">ACP Client</text>
+  <text x="122" y="116" text-anchor="middle" class="mono" font-size="10" fill="#1d4ed8">doStream · perms</text>
+
+  <rect x="34" y="138" width="176" height="48" rx="8" fill="#f1f5f9"/>
+  <text x="122" y="158" text-anchor="middle" class="sans" font-size="12" font-weight="500" fill="#334155">OpenCode Tools</text>
+  <text x="122" y="174" text-anchor="middle" class="mono" font-size="10" fill="#64748b">skills · quota</text>
+
+  <!-- Local animated turn flows (OpenCode <-> agy acp) -->
+  <!-- 1. Prompt -->
+  <line x1="226" y1="58" x2="406" y2="58" stroke="#2563eb" stroke-width="2" class="flow-fwd"/>
+  <polygon points="405,54 413,58 405,62" fill="#2563eb"/>
+  <rect x="249" y="34" width="140" height="17" rx="4" fill="#eff6ff"/>
+  <text x="319" y="46" text-anchor="middle" class="mono" font-size="10.2" fill="#1d4ed8">1. session/prompt</text>
+
+  <!-- 2. Stream updates -->
+  <line x1="232" y1="100" x2="412" y2="100" stroke="#0284c7" stroke-width="2" class="flow-rev"/>
+  <polygon points="233,96 225,100 233,104" fill="#0284c7"/>
+  <rect x="249" y="76" width="140" height="17" rx="4" fill="#f0f9ff"/>
+  <text x="319" y="88" text-anchor="middle" class="mono" font-size="10.2" fill="#0369a1">2. session/update</text>
+
+  <!-- 3. Permissions & opencode MCP tools -->
+  <line x1="232" y1="142" x2="406" y2="142" stroke="#059669" stroke-width="2" class="flow-fwd"/>
+  <polygon points="233,138 225,142 233,146" fill="#059669"/>
+  <polygon points="405,138 413,142 405,146" fill="#059669"/>
+  <rect x="234" y="118" width="170" height="17" rx="4" fill="#ecfdf5" stroke="#059669" stroke-opacity="0.35"/>
+  <text x="319" y="130" text-anchor="middle" class="mono" font-size="10" fill="#047857">3. perms &amp; opencode MCP</text>
+
+  <!-- 4. Finish & usage -->
+  <line x1="232" y1="184" x2="412" y2="184" stroke="#7c3aed" stroke-width="2" class="flow-rev"/>
+  <polygon points="233,180 225,184 233,188" fill="#7c3aed"/>
+  <rect x="252" y="160" width="134" height="17" rx="4" fill="#f5f3ff"/>
+  <text x="319" y="172" text-anchor="middle" class="mono" font-size="10.2" fill="#6d28d9">4. finish + usage</text>
+
+  <!-- Card 2: agy acp -->
+  <rect x="414" y="20" width="200" height="182" rx="13" fill="#ffffff" stroke="#059669" stroke-opacity="0.38"/>
+  <rect x="428" y="34" width="28" height="28" rx="7" fill="#16a34a" fill-opacity="0.12"/>
+  <path d="M436 44l5 4-5 4m7 1h6" fill="none" stroke="#15803d" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="464" y="47" class="mono" font-size="14.5" font-weight="700" fill="#0f172a">agy acp</text>
+  <text x="464" y="61" class="sans" font-size="11" fill="#15803d">Official CLI</text>
+
+  <rect x="428" y="78" width="172" height="50" rx="8" fill="#ecfdf5" stroke="#059669" stroke-opacity="0.25"/>
+  <text x="514" y="99" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#065f46">Agent Loop</text>
+  <text x="514" y="116" text-anchor="middle" class="mono" font-size="10" fill="#047857">own tools · fork</text>
+
+  <rect x="428" y="138" width="172" height="48" rx="8" fill="#f1f5f9"/>
+  <text x="514" y="158" text-anchor="middle" class="sans" font-size="12" font-weight="500" fill="#334155">Own Credentials</text>
+  <text x="514" y="174" text-anchor="middle" class="mono" font-size="10" fill="#64748b">sessions · quota</text>
+
+  <!-- Cloud animated flows (agy acp <-> Google) -->
+  <line x1="616" y1="92" x2="714" y2="92" stroke="#ea580c" stroke-width="2.2" class="flow-fwd"/>
+  <polygon points="713,88 721,92 713,96" fill="#ea580c"/>
+  <rect x="625" y="68" width="86" height="17" rx="4" fill="#fff7ed" stroke="#ea580c" stroke-opacity="0.4"/>
+  <text x="668" y="80" text-anchor="middle" class="mono" font-size="10" fill="#c2410c">HTTPS calls</text>
+
+  <line x1="622" y1="142" x2="720" y2="142" stroke="#d97706" stroke-width="2" class="flow-rev"/>
+  <polygon points="623,138 615,142 623,146" fill="#d97706"/>
+  <rect x="630" y="118" width="76" height="17" rx="4" fill="#fef3c7"/>
+  <text x="668" y="130" text-anchor="middle" class="mono" font-size="10" fill="#b45309">responses</text>
+
+  <text x="668" y="168" text-anchor="middle" class="mono" font-size="9.5" fill="#64748b">agy sign-in</text>
+
+  <!-- Card 3: Google Antigravity -->
+  <rect x="722" y="20" width="158" height="182" rx="13" fill="#fffbeb" stroke="#d97706" stroke-opacity="0.45"/>
+  <rect x="736" y="34" width="28" height="28" rx="7" fill="#f59e0b" fill-opacity="0.16"/>
+  <path d="M744 52h12a4 4 0 0 0 .8-7.9 5 5 0 0 0-9.6-1.4A3.5 3.5 0 0 0 744 52Z" fill="none" stroke="#d97706" stroke-width="1.6" stroke-linejoin="round"/>
+  <text x="772" y="47" class="sans" font-size="14.5" font-weight="700" fill="#0f172a">Google</text>
+  <text x="772" y="61" class="sans" font-size="11" fill="#b45309">Antigravity</text>
+
+  <rect x="736" y="78" width="130" height="50" rx="8" fill="#fef3c7" stroke="#d97706" stroke-opacity="0.25"/>
+  <text x="801" y="99" text-anchor="middle" class="sans" font-size="12" font-weight="600" fill="#78350f">Gemini Models</text>
+  <text x="801" y="116" text-anchor="middle" class="mono" font-size="10" fill="#b45309">reasoning · tools</text>
+
+  <rect x="736" y="138" width="130" height="48" rx="8" fill="#ffffff"/>
+  <text x="801" y="158" text-anchor="middle" class="sans" font-size="12" font-weight="500" fill="#78350f">Cloud Code</text>
+  <text x="801" y="174" text-anchor="middle" class="mono" font-size="9.5" fill="#b45309">only agy connects</text>
+
+  <!-- Bottom guarantees strip -->
+  <rect x="20" y="218" width="860" height="38" rx="9" fill="#ffffff" stroke="#0f172a" stroke-opacity="0.09"/>
+  <circle cx="44" cy="237" r="4" fill="#059669"/>
+  <text x="56" y="241" class="sans" font-size="12" fill="#1e293b">Only <tspan class="mono" fill="#047857">agy</tspan> talks to Google</text>
+  <circle cx="316" cy="237" r="4" fill="#2563eb"/>
+  <text x="328" y="241" class="sans" font-size="12" fill="#1e293b"><tspan class="mono" fill="#1d4ed8">agy</tspan> keeps the agent loop &amp; credentials</text>
+  <circle cx="656" cy="237" r="4" fill="#ea580c"/>
+  <text x="668" y="241" class="sans" font-size="12" fill="#1e293b">Interactive turns only · local IPC</text>
+</svg>
