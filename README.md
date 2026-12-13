@@ -20,11 +20,13 @@ Only `agy` talks to Google.
 > **Status: early development.** It is tested against a stand-in for `agy`, and inside a real OpenCode 2.5.0 with the
 > real `agy` 1.5.27 and `antigravity/gemini-4-hydrogen`.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
-  <img src="docs/assets/architecture-dark.svg" width="900" alt="opencode-plugin-antigravity-acp architecture: OpenCode and the ACP client plugin talk locally to the official agy acp subprocess over stdio JSON-RPC and the opencode MCP Unix socket; only agy connects over HTTPS to Google Antigravity" />
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+    <img src="docs/assets/architecture-dark.svg" width="100%" alt="opencode-plugin-antigravity-acp architecture: OpenCode and the ACP client plugin talk locally to the official agy acp subprocess over stdio JSON-RPC and the opencode MCP Unix socket; only agy connects over HTTPS to Google Antigravity" />
+  </picture>
+</p>
 
 **Contents:** [Requirements](#requirements) · [Install](#install) · [Options](#options) ·
 [What you get](#what-you-get) · [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity) ·
