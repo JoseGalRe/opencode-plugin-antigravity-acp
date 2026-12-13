@@ -22,7 +22,8 @@
     "url": "git+https://github.com/JoseGalRe/opencode-plugin-antigravity-acp.git"
   },
   "files": [
-    "dist"
+    "dist",
+    "docs/assets"
   ],
   "type": "module",
   "exports": {
