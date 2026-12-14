@@ -144,8 +144,9 @@ must be on your `PATH`.
 **What `agy` is told**, built from the tools themselves:
 
 1. **A short note at the end of `agy`'s system prompt**, sent once per conversation (`agy` keeps it, never with your
-   messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through; prefer
-   suitable editor tools first, especially private secret forms, visual previews and workspace actions; respect
+   messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through. `agy`
+   decides each call. The note asks it to discover relevant tools through Code Mode when needed and to favor
+   specialized editor tools when both options fit. It also asks `agy` to prefer private secret forms and visual previews; respect
    denials and cancellations; prefer a workspace index, if offered, for repeated questions
    about large logs or documents; use agents only when you ask for one; create no schedules,
    automations or other background runs; and ask you questions with its own `ask_question`, which OpenCode shows as

@@ -100,7 +100,12 @@ export type BridgeToolResult = {
 export const TOOLS_PROMPT: ToolsPromptText = {
   opening: [
     'The `opencode` MCP server (tools named `mcp_opencode_<tool>`) belongs to OpenCode, the editor the user talks to you through.',
-    'Consider the editor’s available tools first. Prefer a suitable editor tool over a built-in alternative, especially for workspace actions and interactive UI. You decide each call. Use your own tools when they fit better or no suitable editor tool is available.',
+    'Prefer the editor’s tools as your default choice when they are suitable for the task.',
+    'Before selecting a built-in alternative, consider the editor’s available capabilities, including those accessible through Code Mode.',
+    'Discover relevant tools when needed; do not assume they are unavailable simply because they are not directly listed.',
+    'When both alternatives are suitable, favor the editor’s specialized tools, especially for workspace operations, context management and interactive experiences.',
+    'Use your own tools when they are better suited or when no appropriate editor capability is available.',
+    'You retain control of planning, tool selection and execution.',
     'Respect permissions and cancellations. Never switch tools to bypass a restriction or repeat a denied action.',
     'For credentials, prefer a private secret form if available. Never ask for secret values in chat or ordinary questions, put them in tool arguments or display them.',
     'For visual previews and rich choices, prefer the editor’s rendering tools. If a simple choice will do, show the labeled previews without waiting for input, then ask which one with your own `ask_question`. Do not ask twice or replace a permission prompt.',

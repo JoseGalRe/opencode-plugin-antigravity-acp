@@ -53,7 +53,8 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
 - **The rules**, appended to `agy`'s system prompt: a **new** ACP session that gets the bridge also gets
   `_meta.antigravity.systemPrompt.append` on `session/new`, when `agy` advertises it in `initialize`
   (`agentCapabilities._meta.antigravity.systemPrompt.append`). By default `TOOLS_RULES` in `src/opencode/tools/`,
-  the same fixed text for every session: the opening (consider suitable editor tools first, respect denials,
+  the same fixed text for every session: the opening (prefer suitable editor tools by default, discover relevant
+  Code Mode tools when needed, favor specialized editor tools when both options fit, respect denials,
   use private input for secrets, rendering for previews and rich choices, and an available workspace index for repeated
   queries over large logs or documents, retrieving excerpts rather than whole sources; `execute`'s description
   lists what its code reaches) and the closing

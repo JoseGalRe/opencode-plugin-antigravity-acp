@@ -302,8 +302,11 @@ describe('TOOLS_RULES', () => {
   it('is the fixed opening and closing, the same for every session', () => {
     expect(TOOLS_RULES).toBe(`${TOOLS_PROMPT.opening}\n${TOOLS_PROMPT.closing}`);
     expect(TOOLS_RULES).toContain('(tools named `mcp_opencode_<tool>`)');
-    expect(TOOLS_RULES).toContain('Prefer a suitable editor tool');
-    expect(TOOLS_RULES).toContain('You decide each call');
+    expect(TOOLS_RULES).toContain('Prefer the editor’s tools as your default choice');
+    expect(TOOLS_RULES).toContain('including those accessible through Code Mode. Discover relevant tools when needed');
+    expect(TOOLS_RULES).toContain('When both alternatives are suitable, favor the editor’s specialized tools');
+    expect(TOOLS_RULES).toContain('Use your own tools when they are better suited');
+    expect(TOOLS_RULES).toContain('You retain control of planning, tool selection and execution');
     expect(TOOLS_RULES).toContain('Never switch tools to bypass a restriction');
     expect(TOOLS_RULES).toContain('Never ask for secret values in chat');
     expect(TOOLS_RULES).toContain('rendering tools');
