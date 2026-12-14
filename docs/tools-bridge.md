@@ -38,7 +38,12 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    `opencode_db`) goes through OpenCode's rules and is streamed.
 3. A `tools/call` **parks** the turn: the model call gets a plain `tool-call` and, after a 300 ms settle window
    (`PARK_SETTLE`, for calls made together) and once `agy`'s own tool calls of the step have their results,
-   `finish` with `tool-calls`. The ACP prompt stays open.
+   `finish` with `tool-calls`. OpenCode can start the tool as soon as it sees `tool-call`; it cannot return the result
+   until the step ends. The ACP prompt stays open. `PARK_WAIT` (15 s from the first bridged call of this step) bounds
+   both waits, even when later calls restart `PARK_SETTLE`. At the deadline, open calls are settled with
+   `Still running in agy: …` and the model call parks anyway
+   (decided 2026-12-14). A `run_command` with `IsDaemon` stays `in_progress` over ACP while `agy` goes on, so an
+   unbounded wait held the bridged call until `agy` cut it at 3 minutes (see `docs/verified-facts.md`).
 4. The next `doStream` whose prompt ends with those `tool-result`s answers the MCP calls (a call of that step with no
    result is answered with an error) and streams the rest of the turn, starting with the updates buffered while
    parked.
@@ -115,8 +120,17 @@ an MCP server's requests from the capabilities `agy` advertises to that server: 
   input or a manual compaction arrives for the session, and after one hour (`PARK_TTL`). New input waits at most
   10 s (`PREVIOUS_TURN_TIMEOUT`) for the old turn to end, then configures the session and starts.
 - `agy` cutting a call OpenCode has not answered (its 3-minute limit, `notifications/cancelled`) cancels the whole
-  ACP turn (decided 2026-12-02). The late result's `doStream` streams what was buffered and the turn's `finish`
-  (`cancelled`). A result no live turn issued gets a stream with only `finish` `stop`.
+  ACP turn (decided 2026-12-02). The late result's `doStream` streams what was buffered and an `error` that names
+  the tool, how long it waited and whether the step had parked. A result no live turn
+  issued gets a stream with only `finish` `stop`.
+- A cancelled turn ends with an `error` part. A preceding `finish` carries the token usage or fork point when
+  available: OpenCode 2.5.1 records both on the failed step and reports the error instead of an unknown finish.
+  The first cancellation wins even if `session/prompt` then rejects or returns `end_turn`. The error says
+  why the runner cancelled it (`agy` cut a call, new input, OpenCode aborted or interrupted, the parked turn expired,
+  the plugin shut down), or that `agy` gave no reason.
+- When `ctx.permission.assert` refuses one of `agy`'s own calls, `agy` reports it as "user denied" whatever the
+  cause. The runner records OpenCode's reason (`refusalReason`: the error's message, else its tag) and the call's
+  failed result starts with `OpenCode refused this call: <reason>`. `agy` itself still gets only the reject option.
 - `agy` starts one bridge server per ACP session and stops it on `session/close` (see `docs/verified-facts.md`), so
   the runtime keeps the number of servers to the sessions in use: an ACP session with no operation of its own (no
   turn, parked or streaming, no configure or title read) for `idleTimeout` is closed alone, and the next turn resumes
@@ -133,3 +147,13 @@ an MCP server's requests from the capabilities `agy` advertises to that server: 
   with `isError`.
 - With `tools` on, a request whose prompt ends in tool results and that no live turn issued gets an empty `finish`
   `stop`; with `tools` off it is refused as before ("no new user input").
+- An automatic compaction folds the message that set it off into the checkpoint, which the plugin never sends.
+  OpenCode can reuse a summary prepared before the message arrived. For sessions with a saved ACP ID the plugin
+  matches `session.inbox.enqueued` to `session.inbox.delivered` by ID, so `session.compaction.started` can save
+  the delivered input even without a new hook call. A foreground `compaction` hook reads the input back from the
+  session too. `pendingInputOf` preserves attached skills, text and files; synthetic text and skill activations
+  alone cannot start a turn. Only the next `doStream` can use the input, and only without new input or tool results.
+  Events reach the plugin a little after OpenCode publishes them, and a precomputed summary runs no hook that would
+  wait for them: a `doStream` that brings only the checkpoint, with no input recorded yet, waits at most 1 s
+  (`PENDING_INPUT_TIMEOUT`) for `session.compaction.started` before it refuses the call.
+  A failed compaction, a new assistant step, the end of execution or deletion discards it.

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { backgroundCommand, toAcpPrompt } from './prompt.ts';
+import { backgroundCommand, hasCheckpoint, toAcpPrompt } from './prompt.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { EmbedsMedia, HeldFile, StagedFile, StageFile } from './prompt.types.ts';
@@ -263,5 +263,25 @@ describe('backgroundCommand', () => {
     expect(backgroundCommand([{ type: 'text', text: '/schedules are fun' }])).toBeUndefined();
     expect(backgroundCommand([{ type: 'text', text: 'please /schedule later' }])).toBeUndefined();
     expect(backgroundCommand([{ type: 'image', data: 'AQID', mimeType: 'image/png' }])).toBeUndefined();
+  });
+});
+
+describe('hasCheckpoint', () => {
+  it('finds the checkpoint only in the user input after the last assistant message', () => {
+    const checkpoint: PromptMessage = {
+      role: 'user',
+      content: [
+        { type: 'file', data: 'AQID', mediaType: 'image/png' },
+        { type: 'text', text: '  <conversation-checkpoint>\n<summary>…</summary>\n</conversation-checkpoint>' },
+      ],
+    };
+
+    const answered: PromptMessage = { role: 'assistant', content: [{ type: 'text', text: 'done' }] };
+    const typed: PromptMessage = { role: 'user', content: [{ type: 'text', text: 'o?' }] };
+
+    expect(hasCheckpoint([{ role: 'system', content: 'rules' }, checkpoint])).toBe(true);
+    expect(hasCheckpoint([checkpoint, answered])).toBe(false);
+    expect(hasCheckpoint([checkpoint, answered, typed])).toBe(false);
+    expect(hasCheckpoint([])).toBe(false);
   });
 });

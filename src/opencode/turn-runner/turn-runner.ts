@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { isBridgedToolName } from '../tools/tools.ts';
 import { createTurnTranslator } from '../turn/turn.ts';
 
-import { PARK_SETTLE, PARK_TTL, PREVIOUS_TURN_TIMEOUT } from './turn-runner.types.ts';
+import { PARK_SETTLE, PARK_TTL, PARK_WAIT, PREVIOUS_TURN_TIMEOUT } from './turn-runner.types.ts';
 
 import type { CallToolResult } from '../../mcp/bridge/bridge.types.ts';
 import type { StreamPart } from '../ai-sdk/ai-sdk.types.ts';
@@ -67,6 +67,18 @@ const NOTHING_LEFT: readonly StreamPart[] = [
 ];
 
 /**
+ * Why the runner cancels a turn, other than `agy` cutting a bridged call (`cutCause`): the error its end streams.
+ */
+const CANCELLED = {
+  aborted: 'OpenCode aborted the model call, so the turn was cancelled.',
+  unread: 'OpenCode stopped reading the model call, so the turn was cancelled.',
+  closed: 'The session moved on (new input, a compaction you asked for, or its deletion), so its open turn was cancelled.',
+  interrupted: 'OpenCode stopped the session while it ran a tool, so the turn was cancelled.',
+  expired: 'OpenCode did not bring back the tool results within an hour, so the turn was cancelled.',
+  disposed: 'The plugin shut down, so the turn was cancelled.',
+};
+
+/**
  * No tools bridged.
  */
 const NONE: ReadonlySet<string> = new Set();
@@ -80,6 +92,7 @@ const NONE: ReadonlySet<string> = new Set();
  */
 export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
   const settle = options.settle ?? PARK_SETTLE;
+  const parkWait = options.parkWait ?? PARK_WAIT;
   const ttl = options.ttl ?? PARK_TTL;
   const previousTurnTimeout = options.previousTurnTimeout ?? PREVIOUS_TURN_TIMEOUT;
   const offered = options.offered ?? (() => NONE);
@@ -94,10 +107,9 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
     }
   }
 
-  function cancel(turn: LiveTurn): void {
-    clearTimeout(turn.settleTimer);
-    turn.settleTimer = undefined;
-    turn.parkWaiting = false;
+  function cancel(turn: LiveTurn, cause: string): void {
+    turn.cause ??= cause;
+    stopParking(turn);
     answerPending(turn, TURN_OVER);
     turn.controller.abort();
 
@@ -107,16 +119,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
   }
 
   function park(turn: LiveTurn, sink: TurnSink): void {
-    turn.settleTimer = undefined;
-
-    // A result of agy's own tools belongs in the step of its call: wait for them (see `onUpdate`).
-    if (turn.translator.unsettled()) {
-      turn.parkWaiting = true;
-
-      return;
-    }
-
-    turn.parkWaiting = false;
+    stopParking(turn);
     emit(turn, turn.translator.park());
     turn.awaiting.clear();
 
@@ -127,21 +130,38 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
     turn.sink = undefined;
     sink.close();
 
-    turn.ttlTimer = setTimeout(() => cancel(turn), ttl);
+    turn.ttlTimer = setTimeout(() => cancel(turn, CANCELLED.expired), ttl);
     turn.ttlTimer.unref();
   }
 
-  // Every path that takes the sink away (parking, the end, a cancellation, a new model call) clears this timer first.
   function schedulePark(turn: LiveTurn, sink: TurnSink): void {
+    // Calls made together extend the settle window, never the deadline of the first call in this step.
+    if (!turn.parkTimer) {
+      const parkAnyway = () => {
+        emit(turn, turn.translator.release());
+        park(turn, sink);
+      };
+
+      turn.parkTimer = setTimeout(parkAnyway, parkWait);
+      turn.parkTimer.unref();
+    }
+
+    const settled = () => {
+      if (turn.translator.unsettled()) {
+        turn.parkWaiting = true;
+      } else {
+        park(turn, sink);
+      }
+    };
+
+    turn.parkWaiting = false;
     clearTimeout(turn.settleTimer);
-    turn.settleTimer = setTimeout(() => park(turn, sink), settle);
+    turn.settleTimer = setTimeout(settled, settle);
     turn.settleTimer.unref();
   }
 
   function end(turn: LiveTurn, parts: readonly StreamPart[]): void {
-    clearTimeout(turn.settleTimer);
-    turn.settleTimer = undefined;
-    turn.parkWaiting = false;
+    stopParking(turn);
     answerPending(turn, TURN_OVER);
     turn.ended = true;
     emit(turn, parts);
@@ -161,14 +181,12 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
 
   function attach(turn: LiveTurn, abortSignal: AbortSignal | undefined): ReadableStream<StreamPart> {
     // A second model call for the same results replaces the first.
-    clearTimeout(turn.settleTimer);
-    turn.settleTimer = undefined;
-    turn.parkWaiting = false;
+    stopParking(turn);
     turn.sink?.close();
 
     let current: TurnSink | undefined;
 
-    const abortTurn = () => cancel(turn);
+    const abortTurn = () => cancel(turn, CANCELLED.aborted);
 
     return new ReadableStream<StreamPart>({
       start: (controller) => {
@@ -213,7 +231,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         }
 
         turn.sink = undefined;
-        cancel(turn);
+        cancel(turn, CANCELLED.unread);
       },
     });
   }
@@ -225,7 +243,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       return;
     }
 
-    cancel(previous);
+    cancel(previous, CANCELLED.closed);
 
     const { promise: stopped, resolve } = Promise.withResolvers<'ended' | 'timeout' | 'aborted'>();
     const timer = setTimeout(() => resolve('timeout'), previousTurnTimeout);
@@ -272,7 +290,9 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         sink: undefined,
         ended: false,
         parkWaiting: false,
+        cause: undefined,
         keep: false,
+        parkTimer: undefined,
         settleTimer: undefined,
         ttlTimer: undefined,
       };
@@ -297,9 +317,9 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         try {
           const response = await run(onUpdate, turn.controller.signal);
 
-          end(turn, turn.translator.finish(response));
+          end(turn, turn.translator.finish(response, turn.cause));
         } catch (error: unknown) {
-          end(turn, [{ type: 'error', error }]);
+          end(turn, turn.cause ? turn.translator.finish({ stopReason: 'cancelled' }, turn.cause) : [{ type: 'error', error }]);
         } finally {
           resolve();
         }
@@ -354,12 +374,13 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       }
 
       const toolCallId = `opencode-${randomUUID()}`;
+      const issuedAt = Date.now();
 
       const onCut = () => {
         // agy gave up on a call OpenCode has not answered (its 3-minute limit): the turn ends rather than run on unseen.
         if (turn.pending.delete(toolCallId) && !turn.ended && !turn.controller.signal.aborted) {
           turn.keep = true;
-          cancel(turn);
+          cancel(turn, cutCause(call.name, Date.now() - issuedAt, turn.awaiting.has(toolCallId)));
         }
       };
 
@@ -381,18 +402,36 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       const turn = turns.get(sessionID);
 
       if (turn && !turn.sink) {
-        cancel(turn);
+        cancel(turn, CANCELLED.interrupted);
       }
+    },
+    refuse: (sessionID, toolCallId, reason) => {
+      turns.get(sessionID)?.translator.refuse(toolCallId, reason);
     },
     dispose: () => {
       for (const turn of turns.values()) {
         stopTimers(turn);
-        cancel(turn);
+        cancel(turn, CANCELLED.disposed);
       }
 
       turns.clear();
     },
   };
+}
+
+/**
+ * Says why a turn was cancelled when `agy` cut one of its bridged calls.
+ *
+ * @param toolName The OpenCode tool `agy` called (`execute`).
+ * @param waited How long the call waited, in milliseconds.
+ * @param parked Whether the step containing the call had parked. OpenCode can already run a streamed call before then.
+ */
+function cutCause(toolName: string, waited: number, parked: boolean): string {
+  const where = parked
+    ? 'OpenCode had not returned its result.'
+    : 'The step had not parked yet, so OpenCode could not return the result.';
+
+  return `agy stopped waiting for the OpenCode tool "${toolName}" after ${Math.round(waited / 1_000)} s (its limit for an MCP tool call is 3 minutes), so the turn was cancelled. ${where}`;
 }
 
 function emit(turn: LiveTurn, parts: readonly StreamPart[]): void {
@@ -405,10 +444,17 @@ function emit(turn: LiveTurn, parts: readonly StreamPart[]): void {
   }
 }
 
-function stopTimers(turn: LiveTurn): void {
+function stopParking(turn: LiveTurn): void {
+  clearTimeout(turn.parkTimer);
   clearTimeout(turn.settleTimer);
-  clearTimeout(turn.ttlTimer);
+  turn.parkTimer = undefined;
   turn.settleTimer = undefined;
+  turn.parkWaiting = false;
+}
+
+function stopTimers(turn: LiveTurn): void {
+  stopParking(turn);
+  clearTimeout(turn.ttlTimer);
   turn.ttlTimer = undefined;
 }
 

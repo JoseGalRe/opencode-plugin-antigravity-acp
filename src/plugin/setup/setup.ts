@@ -16,12 +16,13 @@ import {
   withContextWindow,
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
-import { answerPermission, permissionCheckFor } from '../../opencode/permission/permission.ts';
+import { answerPermission, permissionCheckFor, refusalReason } from '../../opencode/permission/permission.ts';
 import {
   forkPoint,
   forksWholeConversation,
   heldFilesOf,
   parseSessionMapping,
+  pendingInputOf,
   rememberSession,
 } from '../../opencode/sessions/sessions.ts';
 import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
@@ -32,12 +33,12 @@ import { readOptions } from '../options/options.ts';
 import type { AgySession, ForkSource, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { AgyUsage } from '../../agy/usage/usage.types.ts';
 import type { BridgeLaunch } from '../../mcp/bridge/bridge.types.ts';
-import type { LanguageModel } from '../../opencode/ai-sdk/ai-sdk.types.ts';
+import type { LanguageModel, PromptMessage } from '../../opencode/ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog, SavedCatalog } from '../../opencode/models/models.types.ts';
 import type { HeldFile } from '../../opencode/prompt/prompt.types.ts';
-import type { ForkBoundary } from '../../opencode/sessions/sessions.types.ts';
+import type { ForkBoundary, StoredMessage } from '../../opencode/sessions/sessions.types.ts';
 import type { UsageRegistration } from '../../opencode/usage/usage.types.ts';
-import type { SessionMessages } from './setup.types.ts';
+import type { PendingInput, SessionMessages } from './setup.types.ts';
 import type { Model, Plugin } from '@opencode/plugin';
 import type { AISDKHooks } from '@opencode/plugin/promise/aisdk';
 import type { ProviderEditor } from '@opencode/plugin/promise/provider';
@@ -65,6 +66,12 @@ const AGY_COMPACTION_SUMMARY = 'Antigravity compacted this conversation in its o
  * milliseconds; without it the compaction stays local.
  */
 const COMPACTION_REASON_TIMEOUT = 2_000;
+
+/**
+ * How long a model call that brings only OpenCode's checkpoint waits for the automatic compaction's input to be
+ * recorded, in milliseconds. Its events arrive within milliseconds; without them the call is refused as before.
+ */
+const PENDING_INPUT_TIMEOUT = 1_000;
 
 /**
  * The variable that sets `agy`'s auto-compaction threshold (agy 1.5.16).
@@ -101,6 +108,17 @@ const FIRST_DISCOVERY_TIMEOUT = 20_000;
  * The events that tell a manual compaction from one OpenCode starts on its own, and when it is over.
  */
 const COMPACTION_EVENTS = ['session.compaction.started', 'session.compaction.ended', 'session.compaction.failed'] as const;
+
+/**
+ * OpenCode can apply a summary prepared before the user wrote their message, without calling `compaction` again.
+ * Follow admission and delivery separately: a queued prompt belongs to a later step.
+ */
+const INPUT_EVENTS = [
+  'session.inbox.enqueued',
+  'session.inbox.cancelled',
+  'session.inbox.delivered',
+  'session.step.started',
+] as const;
 
 /**
  * The events that say OpenCode stopped running a session: a turn parked on a bridged tool is then cancelled, since no
@@ -194,6 +212,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
       return answerPermission(request.options, true);
     } catch (error: unknown) {
       log(`${check.action} refused`, error);
+      runtime.turns.refuse(sessionID, request.toolCall.toolCallId, refusalReason(error));
 
       return answerPermission(request.options, false);
     }
@@ -214,6 +233,14 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   // Forked OpenCode sessions whose first turn forks their parent's `agy` conversation, by OpenCode session.
   const pendingForks = new Map<string, ForkSource>();
 
+  // The inbox event carries resolved skills and file bytes. Delivery only names the inbox ID.
+  const queuedInputs = new Map<string, Map<string, StoredMessage>>();
+  const deliveredInputs = new Map<string, StoredMessage[]>();
+  const pendingInputs = new Map<string, PendingInput>();
+
+  // Model calls waiting for an automatic compaction's input to be recorded, by OpenCode session.
+  const inputWaiters = new Map<string, Set<() => void>>();
+
   // Session mapping saves apply one at a time, so an older write never overwrites a newer one.
   let savingSessions = Promise.resolve();
 
@@ -223,6 +250,42 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   function forkSource(sessionID: string): ForkSource | undefined {
     return pendingForks.get(sessionID);
+  }
+
+  function waitForPendingInput(sessionID: string): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const waiters = inputWaiters.get(sessionID) ?? new Set<() => void>();
+    const timer = setTimeout(resolve, PENDING_INPUT_TIMEOUT);
+
+    timer.unref();
+    waiters.add(resolve);
+    inputWaiters.set(sessionID, waiters);
+
+    const stopWaiting = () => {
+      clearTimeout(timer);
+      waiters.delete(resolve);
+
+      if (waiters.size === 0) {
+        inputWaiters.delete(sessionID);
+      }
+    };
+
+    return promise.finally(stopWaiting);
+  }
+
+  async function takePendingInput(sessionID: string, wait: boolean): Promise<PromptMessage | undefined> {
+    // OpenCode can apply a summary prepared in the background and call the model before its compaction events reach
+    // the plugin: wait for `session.compaction.started` a bounded time rather than refuse the user's message.
+    if (wait && !pendingInputs.has(sessionID)) {
+      await waitForPendingInput(sessionID);
+    }
+
+    const pending = pendingInputs.get(sessionID);
+
+    pendingInputs.delete(sessionID);
+    deliveredInputs.delete(sessionID);
+
+    return pending?.message;
   }
 
   async function heldFiles(sessionID: string): Promise<readonly HeldFile[]> {
@@ -275,6 +338,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         savedSessionId,
         forkSource,
         heldFiles,
+        takePendingInput,
         onSessionId: learnSessionId,
         onTurnEnd: endTurn,
       });
@@ -475,6 +539,19 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         : undefined;
 
     if (!session) {
+      // A foreground compaction can also recover messages admitted before this plugin started. A background
+      // precomputation has no start event: never snapshot the current conversation on its behalf.
+      const pending = pendingInputs.get(event.sessionID);
+
+      if (reason === 'auto' && pending) {
+        try {
+          const messages = await context.session.context({ sessionID: event.sessionID });
+          pending.message = pendingInputOf(messages);
+        } catch (error: unknown) {
+          log('could not read the session before compacting it', error);
+        }
+      }
+
       event.result = { summary: COMPACTION_SUMMARY };
 
       return;
@@ -516,38 +593,89 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   async function forgetSession(sessionID: string): Promise<void> {
     pendingForks.delete(sessionID);
+    queuedInputs.delete(sessionID);
+    deliveredInputs.delete(sessionID);
+    pendingInputs.delete(sessionID);
     provisionalTitles.delete(sessionID);
     knownAgyTitles.delete(sessionID);
     syncedTitles.delete(sessionID);
 
-    if (savedSessions.delete(sessionID)) {
-      saveSessions();
-    }
-
     // A turn still open (parked on a tool nobody will answer now) ends before its ACP session closes.
     await runtime.turns.close(sessionID);
     await runtime.forget(sessionID);
+
+    if (savedSessions.delete(sessionID)) {
+      saveSessions();
+    }
   }
 
   // OpenCode publishes why a compaction starts right before it runs the hook; the event reaches plugins just after.
   const watchEvents = async () => {
     try {
       const events = context.event.subscribe({
-        types: [...COMPACTION_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS, ...FORK_EVENTS],
+        types: [...COMPACTION_EVENTS, ...INPUT_EVENTS, ...EXECUTION_EVENTS, ...DELETION_EVENTS, ...FORK_EVENTS],
         signal: stopEvents.signal,
       });
 
       for await (const event of events) {
-        if (event.type === 'session.compaction.started') {
-          compactionReasons.started(event.data.sessionID, event.data.reason);
+        const { sessionID } = event.data;
+
+        if (event.type === 'session.inbox.enqueued') {
+          const { item, inboxID } = event.data;
+
+          // Only sessions already using agy can have one of our precomputed summaries.
+          if (savedSessions.has(sessionID) && (item.type === 'user' || item.type === 'synthetic')) {
+            const queued = queuedInputs.get(sessionID) ?? new Map<string, StoredMessage>();
+
+            queued.set(inboxID, { type: item.type, ...item.payload });
+            queuedInputs.set(sessionID, queued);
+          }
+        } else if (event.type === 'session.inbox.cancelled' || event.type === 'session.inbox.delivered') {
+          const queued = queuedInputs.get(sessionID);
+          const message = queued?.get(event.data.inboxID);
+
+          queued?.delete(event.data.inboxID);
+
+          if (queued?.size === 0) {
+            queuedInputs.delete(sessionID);
+          }
+
+          if (message && event.type === 'session.inbox.delivered') {
+            const delivered = deliveredInputs.get(sessionID) ?? [];
+
+            delivered.push(message);
+            deliveredInputs.set(sessionID, delivered);
+          }
+        } else if (event.type === 'session.compaction.started') {
+          if (event.data.reason === 'auto') {
+            pendingInputs.set(sessionID, { message: pendingInputOf(deliveredInputs.get(sessionID) ?? []) });
+
+            for (const notify of inputWaiters.get(sessionID) ?? []) {
+              notify();
+            }
+          } else {
+            pendingInputs.delete(sessionID);
+          }
+
+          deliveredInputs.delete(sessionID);
+          compactionReasons.started(sessionID, event.data.reason);
         } else if (event.type === 'session.compaction.ended' || event.type === 'session.compaction.failed') {
-          compactionReasons.finished(event.data.sessionID);
+          if (event.type === 'session.compaction.failed') {
+            pendingInputs.delete(sessionID);
+          }
+
+          compactionReasons.finished(sessionID);
         } else if (event.type === 'session.deleted') {
-          void forgetSession(event.data.sessionID);
+          void forgetSession(sessionID);
         } else if (event.type === 'session.forked') {
-          void learnFork(event.data.sessionID, event.data.parentID, event.data.boundary);
+          void learnFork(sessionID, event.data.parentID, event.data.boundary);
         } else {
-          runtime.turns.interrupt(event.data.sessionID);
+          deliveredInputs.delete(sessionID);
+          pendingInputs.delete(sessionID);
+
+          if (event.type !== 'session.step.started') {
+            runtime.turns.interrupt(sessionID);
+          }
         }
       }
     } catch (error: unknown) {

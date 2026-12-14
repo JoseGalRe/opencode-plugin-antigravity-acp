@@ -2,7 +2,14 @@
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { forkPoint, forksWholeConversation, heldFilesOf, parseSessionMapping, rememberSession } from './sessions.ts';
+import {
+  forkPoint,
+  forksWholeConversation,
+  heldFilesOf,
+  parseSessionMapping,
+  pendingInputOf,
+  rememberSession,
+} from './sessions.ts';
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 describe('session mapping', () => {
@@ -136,5 +143,62 @@ describe('heldFilesOf', () => {
 
     expect(heldFilesOf([{ type: 'user' }])).toEqual([]);
     expect(heldFilesOf([{ type: 'assistant' }])).toEqual([]);
+  });
+});
+
+describe('pendingInputOf', () => {
+  it('joins the user input after the last assistant message, in order, with its files', () => {
+    const inline = { type: 'inline' };
+
+    const messages = [
+      { type: 'user', text: 'answered' },
+      { type: 'assistant' },
+      { type: 'synthetic', text: '> a quote' },
+      { type: 'user', text: '', files: [{ data: 'AQID', mime: 'image/png', name: 'shot.png', source: inline }] },
+      { type: 'idle' },
+      { type: 'user', text: 'o?', files: [{ data: 'BAUG', mime: 'application/pdf', source: { type: 'uri' } }] },
+      { type: 'skill', text: 'Skill text' },
+      { type: 'compaction' },
+    ];
+
+    expect(pendingInputOf(messages)).toEqual({
+      role: 'user',
+      content: [
+        { type: 'text', text: '> a quote' },
+        { type: 'file', data: 'AQID', mediaType: 'image/png', filename: 'shot.png' },
+        { type: 'text', text: 'o?' },
+        { type: 'file', data: 'BAUG', mediaType: 'application/pdf' },
+        { type: 'text', text: 'Skill text' },
+      ],
+    });
+  });
+
+  it('puts attached skill instructions before the user text, including a skill-only prompt', () => {
+    const skills = [{ text: 'Review the diff.' }, {}, { text: 'Check the tests.' }];
+
+    expect(pendingInputOf([{ type: 'user', skills, text: 'Start.' }])?.content).toEqual([
+      { type: 'text', text: 'Review the diff.' },
+      { type: 'text', text: 'Check the tests.' },
+      { type: 'text', text: 'Start.' },
+    ]);
+    expect(pendingInputOf([{ type: 'user', skills, text: '' }])?.content).toHaveLength(2);
+  });
+
+  it('does not turn an automatic continuation or a skill activation into user input', () => {
+    expect(
+      pendingInputOf([
+        { type: 'user', text: 'answered' },
+        { type: 'assistant' },
+        { type: 'synthetic', text: 'Continue after output limit' },
+        { type: 'skill', text: 'Instructions' },
+        { type: 'user', text: '' },
+      ]),
+    ).toBeUndefined();
+  });
+
+  it('finds nothing when the last assistant message ends the session, or nothing was written', () => {
+    expect(pendingInputOf([{ type: 'user', text: 'hi' }, { type: 'assistant' }, { type: 'idle' }])).toBeUndefined();
+    expect(pendingInputOf([{ type: 'user', text: '' }])).toBeUndefined();
+    expect(pendingInputOf([])).toBeUndefined();
   });
 });

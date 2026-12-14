@@ -36,6 +36,35 @@ export type TurnTranslator = {
    */
   readonly unsettled: () => boolean;
   /**
+   * Settles every one of `agy`'s own tool calls still waiting for its result, with a result that says it is still
+   * running in `agy`, so the model call can park without it. Use it when one of them would hold a bridged call past
+   * `agy`'s deadline (a command `agy` left running in the background never settles). Their later updates add nothing.
+   * Calling it again settles only the calls seen since.
+   *
+   * @returns The parts to stream: one `tool-result` per call it settles, or none.
+   *
+   * @example
+   * ```ts
+   * emit(translator.release());
+   * emit(translator.park());
+   * ```
+   */
+  readonly release: () => StreamPart[];
+  /**
+   * Records why OpenCode refused the permission for one of `agy`'s tool calls. When that call then fails, its result
+   * starts with the reason, so the user sees why rather than only `agy`'s own "user denied" text. Calling it again for
+   * the same call replaces the reason.
+   *
+   * @param toolCallId `agy`'s ID for the call.
+   * @param reason What OpenCode said (`Permission denied: shell`).
+   *
+   * @example
+   * ```ts
+   * translator.refuse('call_5565834803773175100', 'Permission denied: shell');
+   * ```
+   */
+  readonly refuse: (toolCallId: string, reason: string) => void;
+  /**
    * Streams a call `agy` made to the bridge as a tool call OpenCode runs (not provider-executed). Call it when the
    * bridge receives the MCP `tools/call`.
    *
@@ -90,9 +119,13 @@ export type TurnTranslator = {
    * keeps it with the assistant message, and copies it into forks, which is how a fork cut after this turn finds
    * where to cut `agy`'s conversation.
    *
-   * @param response The `session/prompt` response with the turn's `stopReason`.
+   * A cancellation ends with an `error` part. A preceding `finish` carries the usage or fork point when available;
+   * OpenCode records those on failed steps too. The runner's cancellation wins over a racing ACP response.
    *
-   * @returns The closing parts, the last one being `finish`.
+   * @param response The `session/prompt` response with the turn's `stopReason`.
+   * @param cause Why the plugin cancelled the turn. Omitted: use the ACP stop reason.
+   *
+   * @returns The closing parts, the last one being `finish`, or `error` for a cancelled turn.
    *
    * @example
    * ```ts
@@ -103,7 +136,7 @@ export type TurnTranslator = {
    * }
    * ```
    */
-  readonly finish: (response: PromptResponse) => StreamPart[];
+  readonly finish: (response: PromptResponse, cause?: string) => StreamPart[];
 };
 
 /**

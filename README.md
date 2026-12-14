@@ -126,7 +126,7 @@ Every option is optional.
 - **Titles stay local; compaction belongs to `agy`.** Titles come from your first message. `agy` compacts the
   conversation on its own near its threshold. When you compact an OpenCode session yourself, the plugin runs `agy`'s
   `/compact`, which spends one turn of quota; when OpenCode compacts on its own, the plugin records a note and leaves
-  the context to `agy`.
+  the context to `agy`, and the message that set off that compaction still reaches `agy`.
 
 ## OpenCode's tools in Antigravity
 
@@ -180,10 +180,17 @@ leaving a required answer out of a partial reply or giving an invalid answer can
 
 **The 3-minute limit.** `agy` stops waiting for an MCP tool after 3 minutes. A tool OpenCode takes longer to answer (a
 subagent, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
-it, and what `agy` had said shows when the tool finishes. Send a new message to go on. The limit cannot be changed for
-the server the plugin passes, and adding the bridge to Antigravity's own `~/.gemini/config/mcp_config.json` (where
-`timeoutSeconds: -1` lifts it) is not supported yet: the bridge reaches OpenCode through a socket and a token that
-change with every `agy` process.
+it, and what `agy` had said shows when the tool finishes, followed by an error that names the tool and how long `agy`
+waited. Send a new message to go on. The limit cannot be changed for the server the plugin passes (still so with `agy`
+1.5.30), and adding the bridge to Antigravity's own `~/.gemini/config/mcp_config.json` (where `timeoutSeconds: -1`
+lifts it) is not supported yet: the bridge reaches OpenCode through a socket and a token that change with every `agy`
+process. OpenCode can run a tool as soon as it receives the call. To let it return the result, the plugin waits at
+most 15 seconds from the step's first bridged call for `agy`'s own tools to finish. Any still open (a dev server, or
+a slow command) show as still running in `agy`; only `agy` receives their eventual results.
+
+**Why a tool or turn failed.** A turn the plugin or `agy` cancels ends with an error that says why, not "an unknown
+finish reason". When OpenCode refuses one of `agy`'s own tools (a deny rule, your decline, an unattended session),
+`agy` only says "user denied"; the call's result in OpenCode starts with OpenCode's own reason.
 
 **Other details.** `agy` reads the tool list when a conversation first reaches it: a conversation whose first message
 offered no tool to pass gets none until `agy` restarts, and a tool removed later is refused when `agy` calls it. If the

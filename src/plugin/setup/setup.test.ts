@@ -77,6 +77,16 @@ afterAll(() => {
 });
 
 type CompactionEvent =
+  | {
+      type: 'session.inbox.enqueued';
+      data: {
+        sessionID: string;
+        inboxID: string;
+        item: { type: 'user' | 'synthetic' | 'compaction'; payload: { text?: string } };
+      };
+    }
+  | { type: 'session.inbox.delivered' | 'session.inbox.cancelled'; data: { sessionID: string; inboxID: string } }
+  | { type: 'session.step.started'; data: { sessionID: string } }
   | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
   | { type: 'session.deleted'; data: { sessionID: string } }
   | {
@@ -538,9 +548,15 @@ describe('setup', () => {
       headers: { [SESSION_HEADER]: 'ses_1' },
     });
 
-    if (secondTurn) {
-      await collect(secondTurn.stream);
-    }
+    // The refused command's result says why OpenCode refused it, before agy's own "user denied".
+    expect(secondTurn ? await collect(secondTurn.stream) : []).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        toolCallId: 'perm-1',
+        result: { output: 'OpenCode refused this call: denied\n\nuser denied permission to run command: rm -rf build' },
+        isError: true,
+      }),
+    );
 
     // Compaction hook: auto stays local; manual on unknown session stays local; manual on active session runs /compact.
     harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_1', reason: 'auto' } });
@@ -565,6 +581,208 @@ describe('setup', () => {
     expect(manualCompact.result?.summary).toContain('Conversation compacted.');
 
     harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_1' } });
+  });
+
+  it('recovers only delivered input when OpenCode applies a precomputed summary without running the hook again', async () => {
+    const sessionID = 'ses_precomputed';
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+
+    const checkpoint: CallOptions = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>x</conversation-checkpoint>' }] }],
+      headers: { [SESSION_HEADER]: sessionID },
+    };
+
+    function enqueue(inboxID: string, text: string, type: 'user' | 'synthetic' | 'compaction' = 'user'): void {
+      harness.emitEvent({ type: 'session.inbox.enqueued', data: { sessionID, inboxID, item: { type, payload: { text } } } });
+    }
+
+    function deliver(inboxID: string): void {
+      harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID } });
+    }
+
+    async function compact(): Promise<void> {
+      harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+      harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID } });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+
+    enqueue('first', 'initial');
+    deliver('first');
+
+    const first = await model?.doStream({
+      ...checkpoint,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'initial' }] }],
+    });
+
+    expect(textOf(first ? await collect(first.stream) : [])).toContain('echo: initial');
+    enqueue('old', 'already answered');
+    deliver('old');
+
+    harness.emitEvent({ type: 'session.step.started', data: { sessionID } });
+
+    enqueue('control', '', 'compaction');
+    deliver('control');
+    enqueue('queued', 'future');
+    enqueue('cancelled', 'withdrawn');
+
+    harness.emitEvent({ type: 'session.inbox.cancelled', data: { sessionID, inboxID: 'cancelled' } });
+
+    enqueue('a', 'first line');
+    enqueue('b', 'second line');
+    deliver('a');
+    deliver('b');
+
+    await compact();
+
+    const recovered = await model?.doStream(checkpoint);
+    const text = textOf(recovered ? await collect(recovered.stream) : []);
+
+    expect(text).toMatch(/first line[\s\S]*second line/);
+    expect(text).not.toMatch(/already answered|future|withdrawn/);
+    await expect(model?.doStream(checkpoint)).rejects.toThrow('new user input');
+
+    enqueue('notice', 'background job finished', 'synthetic');
+    deliver('notice');
+    await compact();
+    await expect(model?.doStream(checkpoint)).rejects.toThrow('new user input');
+
+    deliver('queued');
+    await compact();
+
+    const later = await model?.doStream(checkpoint);
+
+    expect(textOf(later ? await collect(later.stream) : [])).toContain('echo: future');
+  });
+
+  it('waits for the compaction events when the model call arrives before them', async () => {
+    const sessionID = 'ses_early';
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+
+    if (!model) {
+      throw new Error('setup registered no language model');
+    }
+
+    const checkpoint: CallOptions = {
+      prompt: [{ role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>x</conversation-checkpoint>' }] }],
+      headers: { [SESSION_HEADER]: sessionID },
+    };
+
+    const first = await model.doStream({ ...checkpoint, prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] });
+
+    await collect(first.stream);
+    await vi.waitFor(() => expect(harness.storage.get('sessions')).toHaveProperty(sessionID));
+
+    // OpenCode applied a summary prepared in the background: the model calls start before its events reach the plugin.
+    const calls = [model.doStream(checkpoint), model.doStream(checkpoint)];
+
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: { sessionID, inboxID: 'late', item: { type: 'user', payload: { text: 'o?' } } },
+    });
+
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: 'late' } });
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+
+    const settled = await Promise.allSettled(calls);
+    const answered = settled.filter((call) => call.status === 'fulfilled');
+
+    // Both calls wake up; only one can take the input, and the other is refused as before.
+    expect(settled.filter((call) => call.status === 'rejected')).toHaveLength(1);
+    expect(answered).toHaveLength(1);
+
+    const stream = answered[0]?.status === 'fulfilled' ? answered[0].value.stream : undefined;
+
+    expect(textOf(stream ? await collect(stream) : [])).toContain('echo: o?');
+  });
+
+  it('discards the pending user input of a failed compaction', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_failed';
+
+    cleanups.push(await setup(harness.context));
+    harness.setSessionMessages([{ type: 'user', text: 'stale' }]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+
+    await harness.sessionHooks.compaction?.({ sessionID } as SessionHooks['compaction']);
+
+    harness.emitEvent({ type: 'session.compaction.failed', data: { sessionID } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    await expect(
+      languageModelOf(harness)?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>x</conversation-checkpoint>' }] }],
+        headers: { [SESSION_HEADER]: sessionID },
+      }),
+    ).rejects.toThrow('new user input');
+  });
+
+  it('sends agy the message that started an automatic compaction, which OpenCode then sends only in its checkpoint', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    // OpenCode 2.5.1: the turn that failed, then the user's next message, which starts the compaction.
+    harness.setSessionMessages([
+      { type: 'user', text: 'work on the SDK' },
+      { type: 'assistant' },
+      { type: 'idle' },
+      { type: 'user', text: 'o?' },
+    ]);
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto', reason: 'auto' } });
+
+    const compaction = { sessionID: 'ses_auto' } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(compaction);
+
+    expect(compaction.result?.summary).toContain('keeps the context');
+
+    const turn = await languageModelOf(harness)?.doStream({
+      prompt: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: '<conversation-checkpoint>\n<recent-context>\n[User]: o?\n</recent-context>\n</conversation-checkpoint>',
+            },
+          ],
+        },
+      ],
+      headers: { [SESSION_HEADER]: 'ses_auto' },
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('echo: o?');
+
+    // Nothing waits when the last message is the assistant's, nor for a session OpenCode deleted.
+    harness.setSessionMessages([{ type: 'user', text: 'o?' }, { type: 'assistant' }]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_answered', reason: 'auto' } });
+    await harness.sessionHooks.compaction?.({ sessionID: 'ses_answered' } as SessionHooks['compaction']);
+
+    harness.setSessionMessages([{ type: 'user', text: 'gone' }]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_gone', reason: 'auto' } });
+    await harness.sessionHooks.compaction?.({ sessionID: 'ses_gone' } as SessionHooks['compaction']);
+    harness.emitEvent({ type: 'session.deleted', data: { sessionID: 'ses_gone' } });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    for (const sessionID of ['ses_answered', 'ses_gone']) {
+      await expect(
+        languageModelOf(harness)?.doStream({
+          prompt: [{ role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>x</conversation-checkpoint>' }] }],
+          headers: { [SESSION_HEADER]: sessionID },
+        }),
+      ).rejects.toThrow('new user input');
+    }
   });
 
   it("allows agy's calls to the session's bridged tools at once, and asks OpenCode for any other tool", async () => {

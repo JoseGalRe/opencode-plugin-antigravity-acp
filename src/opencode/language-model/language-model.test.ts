@@ -16,7 +16,7 @@ import { createLanguageModel } from './language-model.ts';
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 
 import type { AgyRuntime, RequestPermission } from '../../agy/runtime/runtime.types.ts';
-import type { CallOptions, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
+import type { CallOptions, PromptMessage, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../models/models.types.ts';
 import type { RegistryTool, ToolRegistry, ToolResultOutput } from '../tools/tools.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
@@ -318,6 +318,47 @@ describe('createLanguageModel', () => {
     ).rejects.toThrow('new user input');
   });
 
+  it('starts the turn with the input OpenCode’s compaction folded into its checkpoint, once', async () => {
+    const pending = new Map<string, PromptMessage>([
+      ['ses_compacted', { role: 'user', content: [{ type: 'text', text: 'o?' }] }],
+      ['ses_typed', { role: 'user', content: [{ type: 'text', text: 'stale' }] }],
+    ]);
+
+    const taken: string[] = [];
+
+    const model = createLanguageModel(
+      'gemini-4-neon',
+      modelContext(startRuntime(), {
+        takePendingInput: (sessionID, wait) => {
+          const input = pending.get(sessionID);
+
+          taken.push(`${sessionID} ${wait ? 'waits' : 'takes'}`);
+          pending.delete(sessionID);
+
+          return Promise.resolve(input);
+        },
+      }),
+    );
+
+    const checkpoint = (sessionID: string): CallOptions =>
+      call('<conversation-checkpoint>\n<summary>\nAntigravity keeps the context.\n</summary>\n</conversation-checkpoint>', {
+        [SESSION_HEADER]: sessionID,
+      });
+
+    expect(text(await collect((await model.doStream(checkpoint('ses_compacted'))).stream))).toContain('echo: o?');
+
+    await expect(model.doStream(checkpoint('ses_compacted'))).rejects.toThrow('new user input');
+
+    // New input of its own wins, and the input left over is dropped.
+    expect(text(await collect((await model.doStream(call('typed', { [SESSION_HEADER]: 'ses_typed' }))).stream))).toContain(
+      'echo: typed',
+    );
+
+    expect(pending.size).toBe(0);
+    // Only a call that brings nothing but the checkpoint may wait for the compaction's input.
+    expect(taken).toEqual(['ses_compacted waits', 'ses_compacted waits', 'ses_typed takes']);
+  });
+
   it('refuses a prompt that starts with a background command of agy, and lets skills through', async () => {
     const model = createLanguageModel('gemini-4-neon', modelContext(startRuntime()));
 
@@ -463,7 +504,11 @@ describe('createLanguageModel', () => {
     const abortedParts = await collect(aborted.stream);
 
     expect(promptSignal?.aborted).toBe(true);
-    expect(abortedParts.at(-1)).toMatchObject({ type: 'finish', finishReason: { raw: 'cancelled' } });
+
+    expect(abortedParts.at(-1)).toEqual({
+      type: 'error',
+      error: new Error('OpenCode aborted the model call, so the turn was cancelled.'),
+    });
 
     const cancelled = await abortModel.doStream(call('hi', { [SESSION_HEADER]: 'ses_cancel' }));
     const reader = cancelled.stream.getReader();
@@ -588,13 +633,13 @@ describe('the tools bridge', () => {
     );
   });
 
-  it('cancels the turn when agy cuts a parked call, and the late result gets the rest and the finish', async () => {
+  it('cancels the turn when agy cuts a parked call, and the late result gets the rest and why', async () => {
     const model = createLanguageModel(
       'gemini-4-neon',
       modelContext(startRuntime({ bridge: true }), { tools: true, requestPermission: allowAll }),
     );
 
-    const first = withTools('use-opencode:skill mcp-timeout:300', 'ses_timeout');
+    const first = withTools('use-opencode:skill mcp-timeout:600', 'ses_timeout');
     const toolCall = bridgedCall(await collect((await model.doStream(first)).stream));
 
     await new Promise((resolve) => setTimeout(resolve, 700));
@@ -603,8 +648,20 @@ describe('the tools bridge', () => {
       (await model.doStream(resumeWith(first, String(toolCall?.toolCallId), 'too late', 'ses_timeout'))).stream,
     );
 
-    expect(rest.map((part) => part.type)).toEqual(['stream-start', 'finish']);
-    expect(rest.at(-1)).toMatchObject({ finishReason: { raw: 'cancelled' } });
+    expect(rest.map((part) => part.type)).toEqual(['stream-start', 'finish', 'error']);
+
+    expect(rest[1]).toMatchObject({
+      finishReason: { raw: 'cancelled' },
+      providerMetadata: { antigravity: { messageId: 'step-1' } },
+    });
+
+    expect(rest.at(-1)).toMatchObject({
+      error: expect.objectContaining({
+        message: expect.stringMatching(
+          /^agy stopped waiting for the OpenCode tool "skill" after \d+ s .* OpenCode had not returned its result\.$/,
+        ),
+      }),
+    });
   });
 
   it("refuses a call for a tool the session's latest request no longer offers", async () => {

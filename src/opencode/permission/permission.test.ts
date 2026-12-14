@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { answerPermission, permissionCheckFor } from './permission.ts';
+import { answerPermission, permissionCheckFor, refusalReason } from './permission.ts';
 
 import type { PermissionOption } from '@agentclientprotocol/sdk';
 
@@ -80,5 +80,18 @@ describe('answerPermission', () => {
     expect(answerPermission([{ optionId: 'once', name: 'Allow', kind: 'allow_once' }], false)).toEqual({
       outcome: { outcome: 'cancelled' },
     });
+  });
+});
+
+describe('refusalReason', () => {
+  it('reports what OpenCode said, its tag when it said nothing, or a fixed text', () => {
+    expect(refusalReason(new Error('Permission shell needs approval, and nobody is present to give it'))).toBe(
+      'Permission shell needs approval, and nobody is present to give it',
+    );
+
+    expect(refusalReason(Object.assign(new Error(''), { _tag: 'Permission.DeclinedError' }))).toBe('Permission.DeclinedError');
+    expect(refusalReason({ _tag: '' })).toBe('OpenCode gave no reason.');
+    expect(refusalReason(null)).toBe('OpenCode gave no reason.');
+    expect(refusalReason('denied')).toBe('OpenCode gave no reason.');
   });
 });

@@ -76,6 +76,24 @@ export function answerPermission(options: readonly PermissionOption[], allowed: 
   return { outcome: { outcome: 'cancelled' } };
 }
 
+/**
+ * Says why `ctx.permission.assert` refused, for the user: `agy` itself only reports "user denied", whatever the
+ * cause (a deny rule, the user's decline, nobody present to approve, a session OpenCode no longer knows).
+ *
+ * @param error What `assert` rejected with.
+ *
+ * @returns The error's message, else its tag (`Permission.DeclinedError`), else a fixed text.
+ */
+export function refusalReason(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+
+  const tag: unknown = error !== null && typeof error === 'object' ? Reflect.get(error, '_tag') : undefined;
+
+  return typeof tag === 'string' && tag.length > 0 ? tag : 'OpenCode gave no reason.';
+}
+
 function resourcesOf(action: string, title: string, rawInput: unknown, paths: readonly string[] | undefined): string[] {
   if (action === 'shell') {
     const command = stringField(rawInput, 'command');

@@ -1,6 +1,6 @@
 import { allowsModel } from '../models/models.ts';
 import { MODEL_OPTION_ID, PROVIDER_ID, THOUGHT_LEVEL_OPTION_ID } from '../models/models.types.ts';
-import { backgroundCommand, toAcpPrompt } from '../prompt/prompt.ts';
+import { backgroundCommand, hasCheckpoint, toAcpPrompt } from '../prompt/prompt.ts';
 import { bridgeableTools, toolResultsOf } from '../tools/tools.ts';
 
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
@@ -39,17 +39,25 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
     // The audio and video OpenCode refused for this model, read back from the user's message it stored.
     const heldFilesOfTurn: HeldFiles = () => context.heldFiles?.(sessionID) ?? Promise.resolve([]);
 
-    const prompt = await toAcpPrompt(options.prompt, context.stageFile, context.runtime.embedsMedia, heldFilesOfTurn);
+    const sent = await toAcpPrompt(options.prompt, context.stageFile, context.runtime.embedsMedia, heldFilesOfTurn);
+    const results = sent.length === 0 && context.tools ? toolResultsOf(options.prompt) : [];
+
+    // Only a call that brings nothing but a checkpoint waits: OpenCode's compaction events may not have reached the
+    // plugin yet when it applied a summary prepared in the background.
+    const awaitInput = sent.length === 0 && results.length === 0 && hasCheckpoint(options.prompt);
+    const pending = await context.takePendingInput?.(sessionID, awaitInput);
+
+    if (results.length > 0) {
+      // No new user input: the model call that brings back the results of the tools a parked turn asked for.
+      return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
+    }
+
+    // Right after OpenCode compacted on its own, the input that started this call is only in the checkpoint.
+    const prompt =
+      sent.length === 0 && pending ? await toAcpPrompt([pending], context.stageFile, context.runtime.embedsMedia) : sent;
 
     if (prompt.length === 0) {
-      // No new user input: the model call that brings back the results of the tools a parked turn asked for.
-      const results = context.tools ? toolResultsOf(options.prompt) : [];
-
-      if (results.length === 0) {
-        throw new Error('Antigravity runs a turn only for new user input; this request has none');
-      }
-
-      return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
+      throw new Error('Antigravity runs a turn only for new user input; this request has none');
     }
 
     const command = backgroundCommand(prompt);

@@ -1,6 +1,7 @@
 // A stand-in for `agy acp`: an ACP server on stdio shaped like agy 1.5.16. `session/new` offers Gemini, Claude
 // and GPT-OSS models and the thinking levels; each turn thinks, runs one tool and answers with the prompt's text.
-// A prompt containing "permission" asks for permission first and reports the outcome ("bridged-permission" asks it
+// A prompt containing "permission" asks for permission first and reports the outcome; a refused command also fails
+// its call `perm-1` with agy's "user denied" text ("bridged-permission" asks it
 // for `mcp_opencode_skill`, `mcp_opencode_b4823f84_skill` when `disambiguated`, or `mcp_opencode_db_query` when the
 // prompt also says `db_query`); a leading `/compact`
 // compacts. Right after `session/new` it announces its slash commands, as agy does. It reports the arguments it was
@@ -631,6 +632,21 @@ agent()
           { optionId: 'no', name: 'Deny', kind: 'reject_once' },
         ],
       });
+
+      // Like agy 1.5.30: a refused command fails its own call with agy's "user denied" text.
+      if (
+        !text.includes('bridged-permission') &&
+        (answer.outcome.outcome !== 'selected' || answer.outcome.optionId !== 'yes')
+      ) {
+        await update({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'perm-1',
+          title: 'Run rm -rf build',
+          kind: 'execute',
+          status: 'failed',
+          rawOutput: 'user denied permission to run command: rm -rf build',
+        });
+      }
 
       await update({
         sessionUpdate: 'agent_message_chunk',

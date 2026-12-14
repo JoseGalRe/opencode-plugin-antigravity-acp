@@ -82,13 +82,29 @@ export type StoredFile = {
 };
 
 /**
- * One message of a session, as much of it as reading the files of a user message needs.
+ * One message of a session, as much of it as reading a user message back needs.
  */
 export type StoredMessage = {
   /**
    * The message kind (`user`, `assistant`, …).
    */
   readonly type: string;
+  /**
+   * What the user wrote, for `user` messages, or the text OpenCode added for them (`synthetic`, `skill`); `undefined`
+   * for other kinds.
+   */
+  readonly text?: string | undefined;
+  /**
+   * Skills attached directly to a user message, in prompt order. Omitted for messages without attachments.
+   */
+  readonly skills?:
+    | readonly {
+        /**
+         * Instructions OpenCode resolved for the skill, omitted for another mention of the same skill.
+         */
+        readonly text?: string | undefined;
+      }[]
+    | undefined;
   /**
    * The files attached to a user message; `undefined` for other kinds and for a message without files.
    */

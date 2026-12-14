@@ -155,6 +155,25 @@ export function backgroundCommand(blocks: readonly ContentBlock[]): string | und
   return name !== undefined && BACKGROUND_COMMANDS.has(name) ? name : undefined;
 }
 
+/**
+ * Whether the prompt's new user input holds OpenCode's `<conversation-checkpoint>`: the model call right after a
+ * compaction, whose own input may have been folded into that checkpoint.
+ *
+ * @param prompt The prompt of one model call, as OpenCode sends it to `doStream`.
+ *
+ * @returns `true` when a user message after the last assistant message has a text part opening the checkpoint.
+ */
+export function hasCheckpoint(prompt: readonly PromptMessage[]): boolean {
+  const start = prompt.findLastIndex((message) => message.role === 'assistant') + 1;
+
+  return prompt.slice(start).some((message) => {
+    return (
+      message.role === 'user' &&
+      message.content.some((part) => part.type === 'text' && part.text.trimStart().startsWith(CHECKPOINT.OPEN))
+    );
+  });
+}
+
 function isMedia(mediaType: string): boolean {
   return mediaType.startsWith('audio/') || mediaType.startsWith('video/') || mediaType === 'application/pdf';
 }

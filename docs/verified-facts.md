@@ -144,8 +144,18 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   relay progress over ACP. `_meta.timeoutSeconds` on an ACP `mcpServers` entry is ignored, and so is an entry of the
   same name in `mcp_config.json` that holds only `timeoutSeconds` (no `command`): the ACP server still stops at 3
   minutes.
+- Still so with 1.5.30 (2026-12-14, one turn, `gemini-4-neon-high`, a 200 s tool): `notifications/cancelled`
+  (`reason: "context deadline exceeded"`) came 180.0 s after `tools/call`, the ACP `tool_call_update` went `failed`
+  with the same `timed out after 3m0s` text, and the turn ended `end_turn`. `_meta.timeoutSeconds: -1` and
+  `_meta.antigravity.{timeoutSeconds,mcpTimeoutSeconds}: -1` on the `mcpServers` entry changed nothing; `agy acp
+  --help` lists no timeout flag, and the binary's strings name no ACP-side key for it.
 - `session/cancel` during a call ends the turn `cancelled`, marks the call `failed` and sends the server
   `notifications/cancelled` (`reason: "context canceled"`) at once.
+- A `run_command` with `IsDaemon: true` (and `WaitMsBeforeAsync`) stays `in_progress` over ACP while `agy` goes on
+  with other tools; it settled only when the turn was cancelled 233 s later (`failed`, "Command was terminated by
+  signal or canceled"). Seen 2026-12-14 in an OpenCode session record on OpenChamber, `gemini-4-neon`, with a plugin
+  build from before `PARK_WAIT`: a bridged `execute` called 53 s after the daemon started waited until `agy` cut it
+  at 180 s.
 - Servers in the user's `~/.gemini/config/mcp_config.json` (`{ "mcpServers": { "<name>": { "command", "args", "env",
   "timeoutSeconds" } } }`) start in **every** `agy` process. `timeoutSeconds` bounds their tool calls (`10` cut a 30 s
   call at 10 s), and `-1` removes the bound (a 240 s call completed). Unless marked `tools.eager`, the model reaches
@@ -220,6 +230,17 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   starts: wait for it in the hook. `opencode api session.compact --param sessionID=… -d '{}'` starts a manual one.
 - After a compaction, the next request starts with a user message holding the summary in
   `<conversation-checkpoint>…</conversation-checkpoint>`.
+- A compaction that starts on a new user message keeps that message (`metadata.keepID`) only as text in the
+  checkpoint's `<recent-context>` (`[User]: o?`): history is read from the compaction on, and the kept messages
+  come before it. So the request after it holds no user message of its own. Seen 2026-12-14 in an OpenCode session
+  record (an `auto` compaction whose `keepID` was the user's `o?`, then the plugin's "no new user input" error), and
+  in OpenCode's source (`SessionHistory.withRecentText`, `toLLMMessage` for `compaction`, at commit `01367019e2`).
+  At the `compaction` hook, `ctx.session.context` still holds that message: only a `completed` compaction bounds the
+  history it reads (`latestCompaction`), and the one running the hook is not yet (source only, not checked against a
+  live server).
+- OpenCode reports a successful stream whose `finish` maps to `unknown` (the plugin sent `other` for `cancelled`) as
+  `provider.invalid-output` "The provider response ended with an unknown finish reason." (`session/runner/step.ts`,
+  same commit; seen in that record).
 - A `context` hook scoped to `{ providerID: 'antigravity' }` removes tools from `event.tools` before they reach
   `doStream`, for that provider only (2.4.3, 2026-12-03; still so in 2.4.5). It does not reach Code Mode.
 - Permission actions are V2 names: commands are `shell` (V1's `bash`). A rule with no match means `ask`; a `deny`
@@ -271,6 +292,17 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 - `POST /api/session/{id}/fork` takes `{ "before": "<message ID>" }` (or `{}` for the whole session); `session.forked`
   then reports `boundary: { type: 'before', messageID }`. Two turns on `gemini-4-neon` (code words ALPHA, then BRAVO),
   forked before the second user message: the fork's first turn remembered only ALPHA.
+
+### OpenCode 2.5.1 with the built plugin and a local `fake-agy` (2026-12-14)
+
+- With `fake-agy` returning `cancelled` after a message chunk and usage, `finish` (`other`, raw `cancelled`)
+  followed by `error` reported the cancellation text once. The failed assistant message in `session_message`
+  kept `native.messageId` (`step-1`) and 1,000 input tokens. No retry event or compaction followed.
+- With the fixture reporting 970,000 input tokens in a 1,048,576-token window, the next prompt after three seconds
+  triggered a completed `auto` compaction. `metadata.keepID` was the preceding **assistant** message (a precomputed
+  summary, `session/compaction.ts` at tag `v2.5.1`), and the fixture echoed the new prompt once as `step-3`.
+  OpenCode prepares summaries in the background by default and can apply one without running `compaction` again.
+  `session.inbox.enqueued` carries the resolved payload; `session.inbox.delivered` identifies it by `inboxID`.
 
 ### Testing against OpenCode
 

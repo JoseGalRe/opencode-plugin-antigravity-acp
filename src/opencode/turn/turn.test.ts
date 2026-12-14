@@ -156,12 +156,113 @@ describe('createTurnTranslator', () => {
       rawOutput: 'no such file',
     });
 
-    const closing = translator.finish({ stopReason: 'cancelled' });
+    const closing = translator.finish({ stopReason: 'refusal' });
 
     expect(failed).toContainEqual(expect.objectContaining({ type: 'tool-result', toolCallId: 'failed', isError: true }));
 
-    expect(closing[0]).toMatchObject({ type: 'tool-result', toolCallId: 'running', isError: true });
-    expect(closing.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'other', raw: 'cancelled' } });
+    expect(closing[0]).toMatchObject({
+      type: 'tool-result',
+      toolCallId: 'running',
+      result: { output: 'Not finished: the turn ended (refusal).' },
+      isError: true,
+    });
+
+    expect(closing.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'content-filter', raw: 'refusal' } });
+  });
+
+  it('keeps the fork point and usage of a cancelled turn before reporting the failure', () => {
+    const translator = createTurnTranslator(undefined, 'acp-1');
+
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'running', title: 'Build', kind: 'execute' });
+    translator.update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: 'Hi' } });
+
+    const closing = translator.finish({ stopReason: 'cancelled' }, 'agy stopped waiting for the OpenCode tool "execute".');
+
+    expect(closing.map((part) => part.type)).toEqual(['text-end', 'tool-result', 'finish', 'error']);
+
+    expect(closing[2]).toMatchObject({
+      providerMetadata: { antigravity: { sessionId: 'acp-1', messageId: 'step-1' } },
+      finishReason: { raw: 'cancelled' },
+    });
+
+    expect(closing.at(-1)).toEqual({ type: 'error', error: new Error('agy stopped waiting for the OpenCode tool "execute".') });
+
+    const measured = createTurnTranslator();
+
+    measured.update({ sessionUpdate: 'usage_update', used: 321, size: 1_000 });
+
+    expect(measured.finish({ stopReason: 'cancelled' })).toMatchObject([
+      { type: 'finish', usage: { inputTokens: { noCache: 321 } } },
+      { type: 'error' },
+    ]);
+
+    expect(createTurnTranslator().finish({ stopReason: 'cancelled' })).toEqual([
+      { type: 'error', error: new Error('agy cancelled the turn without giving a reason.') },
+    ]);
+  });
+
+  it('settles agy’s calls still running as running in agy, once, so the step can park', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'done', title: 'List', kind: 'execute', status: 'completed' });
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'daemon', title: 'Start dev server', kind: 'execute' });
+
+    expect(translator.unsettled()).toBe(true);
+
+    expect(translator.release()).toEqual([
+      {
+        type: 'tool-result',
+        toolCallId: 'daemon',
+        toolName: 'execute',
+        result: { output: 'Still running in agy: its result goes to agy, not to this step.' },
+        isError: false,
+        dynamic: true,
+      },
+    ]);
+
+    expect(translator.unsettled()).toBe(false);
+    expect(translator.release()).toEqual([]);
+    expect(translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'daemon', status: 'failed' })).toEqual([]);
+  });
+
+  it('puts the reason OpenCode refused a call before agy’s own text when that call fails', () => {
+    const translator = createTurnTranslator();
+
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'lsof', title: 'lsof -iTCP:5289', kind: 'execute' });
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'quiet', title: 'ls', kind: 'execute' });
+    translator.update({ sessionUpdate: 'tool_call', toolCallId: 'ran', title: 'pwd', kind: 'execute' });
+    translator.refuse('lsof', 'an older reason');
+    translator.refuse('lsof', 'Permission shell needs approval, and nobody is present to give it');
+    translator.refuse('quiet', 'Permission denied: shell');
+    translator.refuse('ran', 'Permission denied: shell');
+
+    const denied = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'lsof',
+      status: 'failed',
+      rawOutput: 'user denied permission to run command',
+    });
+
+    expect(denied).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        toolCallId: 'lsof',
+        result: {
+          output:
+            'OpenCode refused this call: Permission shell needs approval, and nobody is present to give it\n\nuser denied permission to run command',
+        },
+        isError: true,
+      }),
+    );
+
+    expect(translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'quiet', status: 'failed' })).toContainEqual(
+      expect.objectContaining({ result: { output: 'OpenCode refused this call: Permission denied: shell' }, isError: true }),
+    );
+
+    // A call that completed despite a refusal recorded for it keeps its own result.
+    expect(
+      translator.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ran', status: 'completed', rawOutput: '/repo' }),
+    ).toContainEqual(expect.objectContaining({ result: { output: '/repo' }, isError: false }));
   });
 
   it('reports the context usage agy last sent when the turn has no token counts', () => {

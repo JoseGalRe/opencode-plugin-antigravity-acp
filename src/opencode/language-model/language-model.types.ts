@@ -1,4 +1,5 @@
 import type { AgyRuntime, AgySession, ForkSource, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { ModelScope } from '../models/models.types.ts';
 import type { HeldFile, StageFile } from '../prompt/prompt.types.ts';
 import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
@@ -120,6 +121,33 @@ export type LanguageModelContext = {
    * ```
    */
   readonly heldFiles?: (sessionID: string) => Promise<readonly HeldFile[]>;
+  /**
+   * Takes the user input that OpenCode's own compaction left only inside its checkpoint (`pendingInputOf`), and
+   * forgets it. Called once per model call: the input starts the turn only when the call brings no new input and no
+   * tool results; any other call drops it as stale. Omitted: no input is recovered.
+   *
+   * @param sessionID The OpenCode session ID.
+   * @param wait Whether the call brings nothing but OpenCode's checkpoint. Then, when the compaction is not known yet
+   * (its events reach the plugin a little after OpenCode publishes them), it waits a bounded time for it.
+   *
+   * @returns Resolves to the input as one user prompt message, or `undefined` when none waits; it does not reject.
+   *
+   * @example
+   * ```ts
+   * takePendingInput: async (sessionID, wait) => {
+   *   if (wait && !pendingInputs.has(sessionID)) {
+   *     await compactionStarted(sessionID, PENDING_INPUT_TIMEOUT);
+   *   }
+   *
+   *   const pending = pendingInputs.get(sessionID);
+   *
+   *   pendingInputs.delete(sessionID);
+   *
+   *   return pending?.message;
+   * },
+   * ```
+   */
+  readonly takePendingInput?: (sessionID: string, wait: boolean) => Promise<PromptMessage | undefined>;
   /**
    * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
    *

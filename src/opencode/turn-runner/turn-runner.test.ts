@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { createTurnRunner } from './turn-runner.ts';
 
 import type { CallToolResult } from '../../mcp/bridge/bridge.types.ts';
 import type { StreamPart } from '../ai-sdk/ai-sdk.types.ts';
-import type { BridgedCall, RunTurn, TurnRunner } from './turn-runner.types.ts';
+import type { BridgedCall, RunTurn, TurnRunner, TurnRunnerOptions } from './turn-runner.types.ts';
 import type { PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
 
 type FakeTurn = {
@@ -27,9 +27,11 @@ afterEach(() => {
   for (const runner of runners.splice(0)) {
     runner.dispose();
   }
+
+  vi.useRealTimers();
 });
 
-function runner(options: { settle?: number; ttl?: number; previousTurnTimeout?: number } = {}): TurnRunner {
+function runner(options: TurnRunnerOptions = {}): TurnRunner {
   const created = createTurnRunner({ settle: 5, ...options });
 
   runners.push(created);
@@ -277,7 +279,13 @@ describe('createTurnRunner', () => {
     await turns.start('ses_1', next.run);
 
     expect(old.signal()?.aborted).toBe(true);
-    expect((await read).at(-1)).toMatchObject({ type: 'finish', finishReason: { raw: 'cancelled' } });
+
+    expect((await read).at(-1)).toEqual({
+      type: 'error',
+      error: new Error(
+        'The session moved on (new input, a compaction you asked for, or its deletion), so its open turn was cancelled.',
+      ),
+    });
   });
 
   it('cancels the whole turn when agy cuts a parked call, and streams what it said to the late result', async () => {
@@ -302,8 +310,15 @@ describe('createTurnRunner', () => {
     const rest = await readAll(turns.resume('ses_1', [{ toolCallId: id, result: RESULT }]));
 
     expect(skill.answers).toEqual([]);
-    expect(rest.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'finish']);
-    expect(rest.at(-1)).toMatchObject({ finishReason: { raw: 'cancelled' } });
+    expect(rest.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'error']);
+
+    expect(rest.at(-1)).toEqual({
+      type: 'error',
+      error: new Error(
+        'agy stopped waiting for the OpenCode tool "skill" after 0 s (its limit for an MCP tool call is 3 minutes), so the turn was cancelled. OpenCode had not returned its result.',
+      ),
+    });
+
     expect(await readAll(turns.resume('ses_1', [{ toolCallId: id, result: RESULT }]))).toHaveLength(2);
   });
 
@@ -316,7 +331,12 @@ describe('createTurnRunner', () => {
     turns.call('ses_1', skill.call);
     skill.cancel();
 
-    expect((await readAll(stream)).at(-1)).toMatchObject({ type: 'finish', finishReason: { raw: 'cancelled' } });
+    expect((await readAll(stream)).at(-1)).toEqual({
+      type: 'error',
+      error: new Error(
+        'agy stopped waiting for the OpenCode tool "skill" after 0 s (its limit for an MCP tool call is 3 minutes), so the turn was cancelled. The step had not parked yet, so OpenCode could not return the result.',
+      ),
+    });
 
     const other = fakeTurn();
     const second = await turns.start('ses_2', other.run);
@@ -328,6 +348,31 @@ describe('createTurnRunner', () => {
     late.cancel();
 
     expect(other.signal()?.aborted).toBe(false);
+  });
+
+  it.each(['end_turn', 'rejection'])('keeps the first cut reason when ACP races cancellation with %s', async (outcome) => {
+    const turns = runner();
+    const controller = new AbortController();
+
+    const { promise, resolve, reject } = Promise.withResolvers<PromptResponse>();
+
+    const stream = await turns.start('ses_1', () => promise, controller.signal);
+    const skill = fakeCall('skill');
+
+    turns.call('ses_1', skill.call);
+    skill.cancel();
+    controller.abort();
+
+    if (outcome === 'end_turn') {
+      resolve({ stopReason: 'end_turn' });
+    } else {
+      reject(new Error('connection closed'));
+    }
+
+    expect((await readAll(stream)).at(-1)).toMatchObject({
+      type: 'error',
+      error: expect.objectContaining({ message: expect.stringContaining('agy stopped waiting for the OpenCode tool "skill"') }),
+    });
   });
 
   it('answers a call of the parked step that came back without a result as an error, not later ones', async () => {
@@ -383,6 +428,89 @@ describe('createTurnRunner', () => {
       'text-end',
       'finish',
     ]);
+  });
+
+  it('bounds the whole step from its first call, even if another call restarts the settle window', async () => {
+    vi.useFakeTimers();
+
+    const turns = runner({ settle: 300 });
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+    const read = readAll(stream);
+
+    turn.update({ sessionUpdate: 'tool_call', toolCallId: 'daemon', title: 'dev', status: 'in_progress' });
+    turns.call('ses_1', fakeCall('first').call);
+    await vi.advanceTimersByTimeAsync(14_900);
+    turns.call('ses_1', fakeCall('second').call);
+    await vi.advanceTimersByTimeAsync(100);
+
+    const parts = await read;
+
+    expect(parts.filter((part) => part.type === 'tool-call').map((part) => part.toolName)).toEqual(['tool', 'first', 'second']);
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'tool-calls' } });
+  });
+
+  it("parks after the wait limit when agy's own call never settles, so the bridged call reaches OpenCode", async () => {
+    const turns = runner({ parkWait: 30 });
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+    const read = readAll(stream);
+    const execute = fakeCall('execute');
+
+    // A command agy left running in the background: its tool call stays open (agy 1.5.30, `IsDaemon`).
+    turn.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'daemon',
+      title: 'bun run dev',
+      kind: 'execute',
+      status: 'in_progress',
+    });
+    turns.call('ses_1', execute.call);
+
+    const parts = await read;
+
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'tool-call', 'tool-call', 'tool-result', 'finish']);
+
+    expect(parts[3]).toMatchObject({
+      toolCallId: 'daemon',
+      result: { output: 'Still running in agy: its result goes to agy, not to this step.' },
+      isError: false,
+    });
+
+    expect(parts.at(-1)).toMatchObject({ finishReason: { unified: 'tool-calls' } });
+
+    // The daemon's late end belongs to agy only; the result reaches agy as usual.
+    turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'daemon', status: 'failed' });
+
+    const bridged = parts.find((part) => part.type === 'tool-call' && part.toolCallId.startsWith('opencode-'));
+    const rest = turns.resume('ses_1', [
+      { toolCallId: bridged?.type === 'tool-call' ? bridged.toolCallId : '', result: RESULT },
+    ]);
+
+    expect(execute.answers).toEqual([RESULT]);
+
+    turn.finish({ stopReason: 'end_turn' });
+
+    expect((await readAll(rest)).map((part) => part.type)).toEqual(['stream-start', 'finish']);
+  });
+
+  it('shows why OpenCode refused one of agy’s calls in that call’s result, and ignores a session with no turn', async () => {
+    const turns = runner();
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+
+    turns.refuse('ses_none', 'lsof', 'Permission denied: shell');
+    turn.update({ sessionUpdate: 'tool_call', toolCallId: 'lsof', title: 'lsof', kind: 'execute', status: 'pending' });
+    turns.refuse('ses_1', 'lsof', 'Permission denied: shell');
+    turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'lsof', status: 'failed', rawOutput: 'user denied' });
+    turn.finish({ stopReason: 'end_turn' });
+
+    expect(await readAll(stream)).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-result',
+        result: { output: 'OpenCode refused this call: Permission denied: shell\n\nuser denied' },
+      }),
+    );
   });
 
   it("hides agy's calls to the bridge only for tools bridged for the session", async () => {
@@ -548,7 +676,11 @@ describe('createTurnRunner', () => {
     controller.abort();
 
     expect(turn.signal()?.aborted).toBe(true);
-    expect((await readAll(stream)).at(-1)).toMatchObject({ finishReason: { raw: 'cancelled' } });
+
+    expect((await readAll(stream)).at(-1)).toEqual({
+      type: 'error',
+      error: new Error('OpenCode aborted the model call, so the turn was cancelled.'),
+    });
 
     const again = fakeTurn();
     const first = await turns.start('ses_2', again.run);

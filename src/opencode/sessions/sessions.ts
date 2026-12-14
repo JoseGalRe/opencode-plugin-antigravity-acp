@@ -1,7 +1,14 @@
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
-import type { HeldFile } from '../prompt/prompt.types.ts';
+import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
+import type { HeldFile, UserPart } from '../prompt/prompt.types.ts';
 import type { AgyTurnRef, ForkBoundary, SessionMessageRef, StoredMessage } from './sessions.types.ts';
+
+/**
+ * The stored message kinds OpenCode sends the model as user input: the user's own messages, and the text it adds for
+ * them (quotes, background results, activated skills).
+ */
+const INPUT_KINDS: ReadonlySet<string> = new Set(['user', 'synthetic', 'skill']);
 
 /**
  * Reads a saved OpenCode-to-ACP session mapping from plugin storage, ignoring malformed entries.
@@ -117,6 +124,58 @@ function toTurnRef(value: unknown): AgyTurnRef | undefined {
   return typeof sessionId === 'string' && sessionId.length > 0 && typeof messageId === 'string' && messageId.length > 0
     ? { sessionId, messageId }
     : undefined;
+}
+
+/**
+ * The user's input that no assistant message answers yet, as one prompt message: the `user` messages (their text and
+ * files) and the text OpenCode added for them (`synthetic`, `skill`) after the session's last assistant message.
+ *
+ * Read before OpenCode compacts the session on its own: the compaction folds the message that started it into the
+ * checkpoint's `<recent-context>` as text (OpenCode 2.5.1), and the plugin sends no checkpoint to `agy`, so without it
+ * the next model call would bring `agy` no input.
+ *
+ * @param messages The session's messages or the inputs delivered since its last step, oldest first.
+ *
+ * @returns The input, or `undefined` when the last assistant message has no user input after it.
+ */
+export function pendingInputOf(messages: readonly StoredMessage[]): PromptMessage | undefined {
+  let hasUserInput = false;
+
+  const content: UserPart[] = [];
+
+  const start = messages.findLastIndex((message) => message.type === 'assistant') + 1;
+
+  for (const message of messages.slice(start)) {
+    if (!INPUT_KINDS.has(message.type)) {
+      continue;
+    }
+
+    const before = content.length;
+
+    for (const skill of message.skills ?? []) {
+      if (skill.text) {
+        content.push({ type: 'text', text: skill.text });
+      }
+    }
+
+    if (message.text) {
+      content.push({ type: 'text', text: message.text });
+    }
+
+    for (const file of message.files ?? []) {
+      content.push({
+        type: 'file',
+        data: file.data,
+        mediaType: file.mime,
+        ...(file.name === undefined ? {} : { filename: file.name }),
+      });
+    }
+
+    // A synthetic continuation or a background result alone must never start a new ACP turn.
+    hasUserInput ||= message.type === 'user' && content.length > before;
+  }
+
+  return hasUserInput ? { role: 'user', content } : undefined;
 }
 
 /**

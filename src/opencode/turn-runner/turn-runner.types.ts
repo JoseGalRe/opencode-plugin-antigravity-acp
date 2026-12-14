@@ -11,6 +11,13 @@ import type { PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
 export const PARK_SETTLE: number = 300;
 
 /**
+ * How long a model call with bridged calls waits for `agy`'s own tool calls of the step to settle before it parks
+ * anyway, in milliseconds. `agy` cuts a bridged call after 3 minutes, and a command it leaves running in the background
+ * never settles, so the wait stays well under that.
+ */
+export const PARK_WAIT: number = 15_000;
+
+/**
  * How long a parked turn waits for OpenCode's tool results before it is cancelled, in milliseconds (1 hour).
  */
 export const PARK_TTL: number = 60 * 60 * 1_000;
@@ -79,6 +86,10 @@ export type TurnRunnerOptions = {
    * The settle window after a bridged call, in milliseconds; `PARK_SETTLE` by default.
    */
   readonly settle?: number;
+  /**
+   * How long parking waits for `agy`'s own tool calls to settle, in milliseconds; `PARK_WAIT` by default.
+   */
+  readonly parkWait?: number;
   /**
    * How long a parked turn waits, in milliseconds; `PARK_TTL` by default.
    */
@@ -171,9 +182,10 @@ export type TurnRunner = {
   ) => ReadableStream<StreamPart>;
   /**
    * Takes a bridged call for a session: streams it as a tool call and parks the model call after the settle window,
-   * or once `agy`'s own tool calls of the step have their results. With no open turn for the session, the call is
-   * answered with an error at once. When `agy` cancels the call before OpenCode answers it (its 3-minute limit), the
-   * whole ACP turn is cancelled; its output so far waits for the model call that brings the late result.
+   * once `agy`'s own tool calls of the step have their results, or after `PARK_WAIT` with those still running settled
+   * as running in `agy`. With no open turn for the session, the call is answered with an error at once. When `agy`
+   * cancels the call before OpenCode answers it (its 3-minute limit), the whole ACP turn is cancelled and ends with an
+   * error that names the call and says why; its output so far waits for the model call that brings the late result.
    *
    * @param sessionID The OpenCode session.
    * @param call The call.
@@ -196,6 +208,20 @@ export type TurnRunner = {
    * ```
    */
   readonly interrupt: (sessionID: string) => void;
+  /**
+   * Records why OpenCode refused the permission for one of `agy`'s tool calls in the session's open turn, so the
+   * call's failed result shows the reason. Does nothing when the session has no open turn.
+   *
+   * @param sessionID The OpenCode session.
+   * @param toolCallId `agy`'s ID for the call, from `session/request_permission`.
+   * @param reason What OpenCode said.
+   *
+   * @example
+   * ```ts
+   * turns.refuse(sessionID, request.toolCall.toolCallId, refusalReason(error));
+   * ```
+   */
+  readonly refuse: (sessionID: string, toolCallId: string, reason: string) => void;
   /**
    * Cancels every turn and stops the timers. Safe to call more than once.
    *
@@ -278,15 +304,25 @@ export type LiveTurn = {
    */
   ended: boolean;
   /**
-   * Whether the settle window ended while `agy`'s own tool calls were unsettled: the turn parks once they settle.
+   * Whether the settle window ended while `agy`'s own tool calls were unsettled: the turn parks once they settle, or
+   * when `PARK_WAIT` runs out.
    */
   parkWaiting: boolean;
+  /**
+   * Why the runner cancelled the turn, for the error its end streams (`agy` cut a bridged call, `close`, an abort);
+   * `undefined` until it does. The first cause stays.
+   */
+  cause: string | undefined;
   /**
    * Whether the turn was cancelled because `agy` cut a parked call: it is kept, ended, for the late result's model call.
    */
   keep: boolean;
   /**
-   * The settle window's timer, while one runs.
+   * The deadline from the first bridged call of this step, even if later calls extend the settle window.
+   */
+  parkTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The settle window's timer, reset by each bridged call until the step parks.
    */
   settleTimer: ReturnType<typeof setTimeout> | undefined;
   /**

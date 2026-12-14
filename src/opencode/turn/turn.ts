@@ -26,6 +26,16 @@ const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
 const HANDED_OVER = 'Asked in OpenCode: the answer follows there.';
 
 /**
+ * The result of one of `agy`'s calls still running when OpenCode had to take the step's bridged calls (`release`).
+ */
+const STILL_RUNNING = 'Still running in agy: its result goes to agy, not to this step.';
+
+/**
+ * The error of a cancelled turn when nobody in the plugin cancelled it.
+ */
+const CANCELLED_BY_AGY = 'agy cancelled the turn without giving a reason.';
+
+/**
  * Creates the translator for one turn.
  *
  * @param isBridged Tells `agy`'s calls to the bridge by their tool name (`mcp_opencode_skill`); those are not
@@ -44,6 +54,9 @@ export function createTurnTranslator(
   // `agy`'s calls to the bridge, and its calls handed over to OpenCode: OpenCode shows the tool call it runs itself, so
   // they are not streamed.
   const bridged = new Set<string>();
+
+  // Why OpenCode refused the permission for one of `agy`'s calls, by its ID, until the call settles.
+  const refusals = new Map<string, string>();
 
   let open: OpenBlock | undefined;
   let blocks = 0;
@@ -129,7 +142,18 @@ export function createTurnTranslator(
       return [];
     }
 
-    return toolResult(call.toolCallId, resultOf(call), call.status === 'failed');
+    const output = outputOf(call);
+    const refusal = refusals.get(call.toolCallId);
+
+    refusals.delete(call.toolCallId);
+
+    if (call.status === 'failed' && refusal !== undefined) {
+      const reason = `OpenCode refused this call: ${refusal}`;
+
+      return toolResult(call.toolCallId, { output: output ? `${reason}\n\n${output}` : reason }, true);
+    }
+
+    return toolResult(call.toolCallId, { output }, call.status === 'failed');
   }
 
   return {
@@ -187,6 +211,18 @@ export function createTurnTranslator(
     unsettled: () => {
       return [...tools.values()].some((tool) => !tool.settled);
     },
+    release: () => {
+      const parts: StreamPart[] = [];
+
+      for (const toolCallId of tools.keys()) {
+        parts.push(...toolResult(toolCallId, { output: STILL_RUNNING }, false));
+      }
+
+      return parts;
+    },
+    refuse: (toolCallId, reason) => {
+      refusals.set(toolCallId, reason);
+    },
     bridgeCall: (toolCallId, toolName, input) => {
       return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
     },
@@ -200,21 +236,30 @@ export function createTurnTranslator(
 
       return [...close(), { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage }];
     },
-    finish: (response) => {
+    finish: (response, cause) => {
       const parts = close();
+      const stopReason = cause === undefined ? response.stopReason : 'cancelled';
+      const end = turnEnd();
+      const usage = usageOf(readTurnUsage(response), contextTokens);
 
       for (const toolCallId of tools.keys()) {
-        parts.push(...toolResult(toolCallId, { output: `Not finished: the turn ended (${response.stopReason}).` }, true));
+        parts.push(...toolResult(toolCallId, { output: `Not finished: the turn ended (${stopReason}).` }, true));
       }
 
-      const end = turnEnd();
+      // OpenCode reads through the end of the stream. A failed step gets its usage and fork point only from
+      // `finish`; the subsequent `error` fails the stream before OpenCode can classify `other` as an unknown finish.
+      if (stopReason !== 'cancelled' || end || usage.inputTokens.total !== undefined) {
+        parts.push({
+          type: 'finish',
+          finishReason: { unified: FINISH_REASONS[stopReason], raw: stopReason },
+          usage,
+          ...(end === undefined ? {} : { providerMetadata: { [PROVIDER_ID]: { ...end } } }),
+        });
+      }
 
-      parts.push({
-        type: 'finish',
-        finishReason: { unified: FINISH_REASONS[response.stopReason], raw: response.stopReason },
-        usage: usageOf(readTurnUsage(response), contextTokens),
-        ...(end === undefined ? {} : { providerMetadata: { [PROVIDER_ID]: { ...end } } }),
-      });
+      if (stopReason === 'cancelled') {
+        parts.push({ type: 'error', error: new Error(cause ?? CANCELLED_BY_AGY) });
+      }
 
       return parts;
     },
@@ -361,18 +406,18 @@ function withSummary(input: Record<string, unknown>, title: string | null | unde
   return title ? { ...input, description: title } : input;
 }
 
-function resultOf(call: ToolCall | ToolCallUpdate): ToolResult {
+function outputOf(call: ToolCall | ToolCallUpdate): string {
   const output = (call.content ?? []).map(describeContent).filter((text) => text.length > 0);
 
   if (output.length > 0) {
-    return { output: output.join('\n\n') };
+    return output.join('\n\n');
   }
 
   if (typeof call.rawOutput === 'string') {
-    return { output: call.rawOutput };
+    return call.rawOutput;
   }
 
-  return { output: call.rawOutput === undefined ? '' : JSON.stringify(call.rawOutput) };
+  return call.rawOutput === undefined ? '' : JSON.stringify(call.rawOutput);
 }
 
 function describeContent(content: ToolCallContent): string {
