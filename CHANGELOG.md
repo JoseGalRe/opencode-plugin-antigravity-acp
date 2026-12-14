@@ -1,5 +1,12 @@
 # opencode-plugin-antigravity-acp
 
+## 0.15.3
+
+### Patch Changes
+
+- In new conversations, the plugin asks `agy` to discover relevant tools through Code Mode and favor OpenCode's
+  specialized tools when both options fit. `agy` still chooses each tool and can use its own when better suited.
+
 ## 0.15.2
 
 ### Patch Changes
