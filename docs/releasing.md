@@ -14,6 +14,11 @@ Every version ships as a Gitea release and on npm, in this order:
    `@josegalre/opencode-plugin-antigravity-acp` with npm trusted publishing (OIDC: no npm token anywhere, provenance
    added; a version already on npm is skipped) and creates the GitHub release like the Gitea one.
 
+The GitHub repository has immutable releases on (since 0.15.1, 2026-12-14): once published, a release takes no new
+file, keeps its tag, and a deleted one's tag cannot be reused; only its title and notes can change. `publish.yml`
+therefore creates the release as a draft with its file and publishes it last. 0.15.1 was published before its file
+and has none on GitHub; it is on npm and on the Gitea release.
+
 Publishing happens in CI only, never from a laptop. The package's trusted publisher on npmjs.com names this repository
 and `publish.yml` and must allow `npm publish` (newer configurations allow only `npm stage publish` by default).
 `repository.url` in `package.json` must stay the GitHub repository: npm checks it against the provenance.
