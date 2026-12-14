@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.15.2
+
+### Patch Changes
+
+- The GitHub release again carries the plugin as `opencode-plugin-antigravity-acp-<version>.js`. The 0.15.1 GitHub
+  release has no file and can no longer get one; this version holds the same plugin, and 0.15.1 stays available on
+  npm and on the Gitea release.
+
 ## 0.15.1
 
 ### Patch Changes
