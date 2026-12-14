@@ -1,5 +1,21 @@
 # opencode-plugin-antigravity-acp
 
+## 0.15.1
+
+### Patch Changes
+
+- A command `agy` leaves running in the background, such as a dev server, no longer holds back OpenCode's tools until
+  `agy` gives up on them after three minutes and cancels the turn. After at most 15 seconds the command shows as
+  still running in `agy`, and OpenCode's tool returns its result.
+- A cancelled turn now ends with an error that says why, such as which OpenCode tool `agy` stopped waiting for and
+  for how long, instead of "The provider response ended with an unknown finish reason." The step keeps its token
+  usage and its fork point.
+- When OpenCode refuses one of `agy`'s own tools (a deny rule, your decline, a session nobody can approve), the tool's
+  result in OpenCode now starts with OpenCode's reason. `agy` itself still only reports "user denied".
+- The message that sets off OpenCode's automatic compaction now reaches `agy`, also when OpenCode applies a summary it
+  prepared in the background. Before, that turn failed with "Antigravity runs a turn only for new user input".
+  OpenCode's automatic continuations and background results alone still never start a turn.
+
 ## 0.15.0
 
 ### Minor Changes
