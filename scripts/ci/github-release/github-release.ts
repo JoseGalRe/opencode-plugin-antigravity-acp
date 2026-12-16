@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFile } from 'node:fs/promises';
 
 import packageJson from '../../../package.json' with { type: 'json' };
-import { writeReleaseNotes } from '../../release/notes/notes.ts';
+import { writeReleaseNotes } from '../../release/metadata/metadata.ts';
 
 function releaseState(tag: string, asset: string): 'missing' | 'draft' | 'published' {
   const view = spawnSync('gh', ['release', 'view', tag, '--json', 'isDraft,assets'], { encoding: 'utf8' });

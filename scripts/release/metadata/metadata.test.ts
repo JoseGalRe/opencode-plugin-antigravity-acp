@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { assetName, changelogSection, releaseTarget, repositoryOf } from './metadata.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+import packageJson from '../../../package.json' with { type: 'json' };
+
+import { assetName, changelogSection, releaseTarget, repositoryOf, writeReleaseNotes } from './metadata.ts';
+
+vi.mock('node:fs/promises', { spy: true });
 
 const CHANGELOG = `# opencode-plugin-antigravity-acp
 
@@ -27,6 +35,41 @@ describe('changelogSection', () => {
     expect(changelogSection(CHANGELOG, '0.3.0')).toBeNull();
     expect(changelogSection(CHANGELOG, '0.2')).toBeNull();
     expect(changelogSection('# x\n\n## 2.0.0\n\n## 1.0.0\n\n- x\n', '2.0.0')).toBeNull();
+  });
+});
+
+describe('writeReleaseNotes', () => {
+  let directory: string;
+  let output: string;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(join(tmpdir(), 'release-notes-'));
+    output = join(directory, 'notes.md');
+  });
+
+  afterEach(async () => {
+    vi.mocked(readFile).mockReset();
+    await rm(directory, { force: true, recursive: true });
+  });
+
+  it('writes only the current changelog section and returns the versioned plugin name', async () => {
+    const asset = await writeReleaseNotes(output);
+    const notes = await readFile(output, 'utf8');
+    const changelog = await readFile(new URL('../../../CHANGELOG.md', import.meta.url), 'utf8');
+
+    expect(asset).toBe(`opencode-plugin-antigravity-acp-${packageJson.version}.js`);
+    expect(notes).toMatch(/^### /);
+    expect(notes).not.toMatch(/^## /m);
+    expect(notes).toBe(`${notes.trim()}\n`);
+    expect(changelog).toContain(`## ${packageJson.version}\n\n${notes}`);
+  });
+
+  it('preserves existing notes when the changelog has no section for the current version', async () => {
+    await writeFile(output, 'Previous notes');
+    vi.mocked(readFile).mockResolvedValueOnce('## Older\n\nOld release');
+
+    await expect(writeReleaseNotes(output)).rejects.toThrow(`no section for ${packageJson.version}`);
+    await expect(readFile(output, 'utf8')).resolves.toBe('Previous notes');
   });
 });
 

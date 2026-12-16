@@ -8,13 +8,16 @@ const asset = assetName(packageJson.name, packageJson.version);
 
 const { copyFile, view, write } = vi.hoisted(() => ({
   copyFile: vi.fn<(source: string, target: string) => Promise<void>>(),
-  view: vi.fn<() => { status: number; stdout?: string; stderr?: string }>(),
+  view: vi.fn<() => { error?: Error; status: number | null; stdout?: string; stderr?: string }>(),
   write: vi.fn<(command: string, args: string[]) => void>(),
 }));
 
 vi.mock('node:child_process', () => ({ execFileSync: write, spawnSync: view }));
-vi.mock('node:fs/promises', () => ({ copyFile }));
-vi.mock('../../release/notes/notes.ts', () => ({ writeReleaseNotes: () => Promise.resolve(asset) }));
+vi.mock('node:fs/promises', () => ({
+  copyFile,
+  readFile: () => Promise.resolve(`## ${packageJson.version}\n\nRelease notes`),
+  writeFile: vi.fn<() => Promise<void>>(),
+}));
 
 beforeEach(() => {
   vi.resetModules();
@@ -27,6 +30,30 @@ afterEach(() => {
 });
 
 describe('GitHub release', () => {
+  it('rejects a different tag before contacting GitHub', async () => {
+    vi.stubEnv('GITHUB_REF_NAME', 'v-wrong');
+
+    await expect(import('./github-release.ts')).rejects.toThrow(`Expected the release tag ${tag}`);
+    expect(view).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('propagates a failure to start the GitHub CLI', async () => {
+    const error = new Error('spawnSync gh ENOENT');
+
+    view.mockReturnValue({ error, status: null });
+
+    await expect(import('./github-release.ts')).rejects.toBe(error);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('does not edit a draft with malformed asset metadata', async () => {
+    view.mockReturnValue({ status: 0, stdout: JSON.stringify({ assets: null, isDraft: true }) });
+
+    await expect(import('./github-release.ts')).rejects.toThrow('Unexpected release metadata');
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it('creates a draft with the exact build before publishing it', async () => {
     view.mockReturnValue({ status: 1, stderr: 'release not found\n' });
 

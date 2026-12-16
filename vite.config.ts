@@ -186,7 +186,7 @@ export default defineConfig({
   },
   test: {
     coverage: {
-      include: ['src/**/*.ts', 'scripts/release/metadata/metadata.ts'],
+      include: ['src/**/*.ts', 'scripts/**/*.ts'],
       exclude: [
         '**/node_modules/**',
         '**/build/**',

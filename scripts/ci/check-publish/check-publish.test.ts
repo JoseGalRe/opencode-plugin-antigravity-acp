@@ -20,6 +20,16 @@ afterEach(() => {
 });
 
 describe('npm publish check', () => {
+  it('stops before querying npm without a workflow output file', async () => {
+    const lookup = vi.fn<typeof fetch>();
+
+    vi.stubEnv('GITHUB_OUTPUT', undefined);
+    vi.stubGlobal('fetch', lookup);
+
+    await expect(import('./check-publish.ts')).rejects.toThrow('GITHUB_OUTPUT');
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   it('stops a mismatched tag before querying npm', async () => {
     const lookup = vi.fn<typeof fetch>();
 
