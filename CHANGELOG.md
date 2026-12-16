@@ -1,5 +1,25 @@
 # opencode-plugin-antigravity-acp
 
+## 0.16.0
+
+### Minor Changes
+
+- Run `/agy-usage` to see the current conversation's context window and total token count alongside your account
+  quota. These counts are available when the session is open, idle and offers `/usage`. RPC clients can pass
+  `sessionID` to `antigravity.usage` to request them without sharing them with other sessions.
+- Rewind a conversation in OpenCode and continue from the last retained answer, even after a restart. If `agy`
+  cannot safely fork at that turn, the plugin starts a fresh conversation instead of restoring discarded messages.
+  Partial forks require `agy` 1.5.28 or later.
+- Set `toolsPromptMode` to `append` or `override` and supply `toolsPromptText` to customize the plugin's tool
+  guidance in new conversations. You are solely responsible for your instructions and their consequences.
+  Existing `toolsPrompt` settings still work when you omit the mode.
+
+### Patch Changes
+
+- Switching models now accounts for changes to `agy`'s thinking level when applying your selected variant.
+- A one-time permission decision in OpenCode can no longer become a permanent rule in `agy`. If only a permanent
+  option matches, the plugin cancels the request.
+
 ## 0.15.3
 
 ### Patch Changes
