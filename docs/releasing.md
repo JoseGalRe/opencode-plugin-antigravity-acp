@@ -43,6 +43,12 @@ CI runs per tag, never per commit: pushes to `main` run nothing.
 
 - A `v*` tag runs `.github/workflows/publish.yml`. GitHub runs `publish` and `release`. Other hosts run only
   `ready` (`pnpm ready` and `pnpm build`).
+- Node runs the TypeScript scripts directly, without installed dependencies. `scripts/ci/check-publish/check-publish.ts` checks
+  `GITHUB_REF_NAME` against the package version and writes `exists` to `GITHUB_OUTPUT`. Only an HTTP 404 from the
+  public npm registry allows a new publish. Other lookup failures stop the job.
+- `scripts/ci/github-release/github-release.ts` uses `gh` with `GH_TOKEN` to attach the publish job's `artifact/index.js` before
+  publishing the draft. A rerun can finish a draft or update a published release's notes. If a published release
+  lacks its immutable asset, ship a new version.
 - `.github/workflows/ci.yml` runs the same gate for pull requests and manual runs.
 - Actions are pinned to commit SHAs with the version in a comment; update both together. `node-version` matches
   `engines.runtime` in `package.json`.
