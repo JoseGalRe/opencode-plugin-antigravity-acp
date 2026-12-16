@@ -1,3 +1,4 @@
+import type { SessionUsage } from '../../agy/runtime/runtime.types.ts';
 import type { AgyUsage } from '../../agy/usage/usage.types.ts';
 import type { Rpc } from '@opencode/plugin';
 
@@ -25,6 +26,10 @@ export type UsageSnapshot = AgyUsage & {
    * When `agy` reported it, in milliseconds since the epoch.
    */
   readonly readAt: number;
+  /**
+   * Counts for the requested session only, absent on account reads and on broadcasts.
+   */
+  readonly session?: SessionUsage;
 };
 
 /**
@@ -106,9 +111,9 @@ const BUCKET_SCHEMA = {
 } as const;
 
 /**
- * The JSON Schema of a `UsageSnapshot`.
+ * Only a direct response can include session data. The event schema accepts account data alone.
  */
-const SNAPSHOT_SCHEMA = {
+const ACCOUNT_SCHEMA = {
   type: 'object',
   properties: {
     readAt: {
@@ -153,10 +158,38 @@ export const USAGE_RPC: UsageRpcDefinition = {
           refresh: {
             type: 'boolean',
           },
+          sessionID: {
+            type: 'string',
+            minLength: 1,
+          },
         },
         additionalProperties: false,
       },
-      output: SNAPSHOT_SCHEMA,
+      output: {
+        ...ACCOUNT_SCHEMA,
+        properties: {
+          ...ACCOUNT_SCHEMA.properties,
+          session: {
+            type: 'object',
+            properties: {
+              used: {
+                type: 'integer',
+                minimum: 0,
+              },
+              size: {
+                type: 'integer',
+                minimum: 1,
+              },
+              total: {
+                type: 'integer',
+                minimum: 0,
+              },
+            },
+            required: ['used', 'size', 'total'],
+            additionalProperties: false,
+          },
+        },
+      },
       errors: {
         unavailable: {
           type: 'object',
@@ -173,7 +206,7 @@ export const USAGE_RPC: UsageRpcDefinition = {
   },
   events: {
     updated: {
-      schema: SNAPSHOT_SCHEMA,
+      schema: ACCOUNT_SCHEMA,
     },
   },
 };
@@ -182,6 +215,18 @@ export const USAGE_RPC: UsageRpcDefinition = {
  * How `registerUsage` reads the quota and reports trouble.
  */
 export type UsageOptions = {
+  /**
+   * Reads an open session on explicit request. Concurrent callers share a read; unavailable counts are omitted.
+   *
+   * @param sessionID OpenCode session in this location.
+   * @param signal Cancels the initiating request.
+   * @returns Counts when the session is available.
+   * @example
+   * ```ts
+   * const counts = await options.session?.(sessionID, signal);
+   * ```
+   */
+  readonly session?: (sessionID: string, signal: AbortSignal) => Promise<SessionUsage | undefined>;
   /**
    * Reads the quota from `agy`: `readAgyUsage` with the plugin's `command`.
    *

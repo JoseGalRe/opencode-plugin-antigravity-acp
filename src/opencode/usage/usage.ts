@@ -45,7 +45,14 @@ export async function registerUsage(rpc: RpcDomain, options: UsageOptions): Prom
 
   async function usageHandler(input: unknown, context: RpcCallContext<UsageMethod>) {
     try {
-      return await read(isRefresh(input) ? 0 : USAGE_MAX_AGE);
+      const sessionID: unknown = input && typeof input === 'object' && Reflect.get(input, 'sessionID');
+
+      const [account, session] = await Promise.all([
+        read(isRefresh(input) ? 0 : USAGE_MAX_AGE),
+        typeof sessionID === 'string' ? options.session?.(sessionID, context.signal) : undefined,
+      ]);
+
+      return session ? { ...account, session } : account;
     } catch (error: unknown) {
       const reason = error instanceof Error ? error.message : String(error);
 

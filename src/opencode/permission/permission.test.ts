@@ -71,6 +71,16 @@ describe('permissionCheckFor', () => {
 });
 
 describe('answerPermission', () => {
+  it('never turns a decision for one call into a saved permission', () => {
+    const persistent: PermissionOption[] = [
+      { optionId: 'allow', name: 'Always allow', kind: 'allow_always' },
+      { optionId: 'deny', name: 'Always deny', kind: 'reject_always' },
+    ];
+
+    expect(answerPermission(persistent, true)).toEqual({ outcome: { outcome: 'cancelled' } });
+    expect(answerPermission(persistent, false)).toEqual({ outcome: { outcome: 'cancelled' } });
+  });
+
   it('answers with a one-time option, so OpenCode keeps the "always" decisions', () => {
     expect(answerPermission(OPTIONS, true)).toEqual({ outcome: { outcome: 'selected', optionId: 'once' } });
     expect(answerPermission(OPTIONS, false)).toEqual({ outcome: { outcome: 'selected', optionId: 'no' } });

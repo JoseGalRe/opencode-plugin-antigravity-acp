@@ -65,7 +65,22 @@ export function isUsageSnapshot(value: unknown): value is UsageSnapshot {
     typeof value.readAt === 'number' &&
     'groups' in value &&
     Array.isArray(value.groups) &&
-    value.groups.every(isGroup)
+    value.groups.every(isGroup) &&
+    (!('session' in value) ||
+      (typeof value.session === 'object' &&
+        value.session !== null &&
+        'used' in value.session &&
+        typeof value.session.used === 'number' &&
+        value.session.used >= 0 &&
+        Number.isSafeInteger(value.session.used) &&
+        'size' in value.session &&
+        typeof value.session.size === 'number' &&
+        value.session.size > 0 &&
+        Number.isSafeInteger(value.session.size) &&
+        'total' in value.session &&
+        typeof value.session.total === 'number' &&
+        value.session.total >= 0 &&
+        Number.isSafeInteger(value.session.total)))
   );
 }
 
@@ -107,6 +122,20 @@ export function usageRows(snapshot: UsageSnapshot, now: number): UsageRow[] {
   const rows: UsageRow[] = [];
 
   let others = false;
+
+  if (snapshot.session) {
+    const { used, size, total } = snapshot.session;
+
+    rows.push({
+      category: 'Session',
+      title: 'Context',
+      description: `${used} / ${size} tokens`,
+      footer: `${total} total tokens`,
+      value: 0,
+      label: 'Context',
+      detail: `${Math.round((100 * used) / size)}% · ${total} total`,
+    });
+  }
 
   for (const group of groups) {
     const buckets = USAGE_WINDOWS.flatMap((window) => group.buckets.find((bucket) => bucket.window === window) ?? []);

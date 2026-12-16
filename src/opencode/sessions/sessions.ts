@@ -2,7 +2,7 @@ import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { HeldFile, UserPart } from '../prompt/prompt.types.ts';
-import type { AgyTurnRef, ForkBoundary, SessionMessageRef, StoredMessage } from './sessions.types.ts';
+import type { AgyTurnRef, ForkBoundary, SavedSession, SessionMessageRef, StoredMessage } from './sessions.types.ts';
 
 /**
  * The stored message kinds OpenCode sends the model as user input: the user's own messages, and the text it adds for
@@ -15,18 +15,20 @@ const INPUT_KINDS: ReadonlySet<string> = new Set(['user', 'synthetic', 'skill'])
  *
  * @param value The stored JSON, or `undefined` when nothing was saved.
  *
- * @returns A map from OpenCode session ID to `agy` ACP session ID.
+ * @returns The ACP ID or pending rewind for each saved OpenCode session.
  */
-export function parseSessionMapping(value: unknown): Map<string, string> {
-  const sessions = new Map<string, string>();
+export function parseSessionMapping(value: unknown): Map<string, SavedSession> {
+  const sessions = new Map<string, SavedSession>();
 
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return sessions;
   }
 
-  for (const [sessionID, agySessionId] of Object.entries(value)) {
-    if (sessionID.length > 0 && typeof agySessionId === 'string' && agySessionId.length > 0) {
-      sessions.set(sessionID, agySessionId);
+  for (const [sessionID, stored] of Object.entries(value)) {
+    const target = typeof stored === 'string' ? stored : toTurnRef(stored);
+
+    if (sessionID && target) {
+      sessions.set(sessionID, target);
     }
   }
 
@@ -40,18 +42,18 @@ export function parseSessionMapping(value: unknown): Map<string, string> {
  *
  * @param sessions The mutable map held by the plugin instance.
  * @param sessionID The OpenCode session ID.
- * @param agySessionId The ACP session ID `agy` returned.
+ * @param target The ACP session ID `agy` returned or the retained turn after a rewind.
  *
  * @returns `true` when the mapping changed and should be written to storage.
  */
-export function rememberSession(sessions: Map<string, string>, sessionID: string, agySessionId: string): boolean {
+export function rememberSession(sessions: Map<string, SavedSession>, sessionID: string, target: SavedSession): boolean {
   const previous = sessions.get(sessionID);
 
   sessions.delete(sessionID);
-  sessions.set(sessionID, agySessionId);
+  sessions.set(sessionID, target);
   trim(sessions);
 
-  return previous !== agySessionId;
+  return previous !== target;
 }
 
 /**
@@ -111,6 +113,17 @@ export function forkPoint(messages: readonly SessionMessageRef[], boundary: Fork
   }
 
   return undefined;
+}
+
+/**
+ * After a committed rewind OpenCode has already removed the boundary and later messages. Ignore the replacement
+ * prompt, which can already be in the inbox, and use only the last retained assistant's own cut.
+ *
+ * @param messages The remaining OpenCode context.
+ * @returns A safe ACP fork point or `undefined` to start fresh.
+ */
+export function rewindPoint(messages: readonly SessionMessageRef[]): AgyTurnRef | undefined {
+  return toTurnRef(messages.findLast((message) => message.type === 'assistant')?.native);
 }
 
 function toTurnRef(value: unknown): AgyTurnRef | undefined {
@@ -202,7 +215,7 @@ export function heldFilesOf(messages: readonly StoredMessage[]): HeldFile[] {
   return held;
 }
 
-function trim(sessions: Map<string, string>): void {
+function trim(sessions: Map<string, SavedSession>): void {
   for (const oldest of sessions.keys()) {
     if (sessions.size <= MAX_SAVED_SESSIONS) {
       return;

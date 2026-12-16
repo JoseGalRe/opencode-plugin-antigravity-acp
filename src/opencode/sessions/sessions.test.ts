@@ -14,7 +14,10 @@ import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 describe('session mapping', () => {
   it('parses valid mappings and ignores invalid values', () => {
+    const cut = { sessionId: 'agy-1', messageId: 'step-1' };
+
     expect([...parseSessionMapping(undefined)]).toEqual([]);
+    expect([...parseSessionMapping({ kept: cut, unsafe: { sessionId: 'agy-2' } })]).toEqual([['kept', cut]]);
     expect([...parseSessionMapping('invalid')]).toEqual([]);
     expect([...parseSessionMapping(['a', 'b'])]).toEqual([]);
     expect([...parseSessionMapping({ 'ses_1': 'agy-1', 'ses_2': '', 'ses_3': 42, '': 'agy-x' })]).toEqual([['ses_1', 'agy-1']]);

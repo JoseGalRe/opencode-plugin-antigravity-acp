@@ -24,6 +24,7 @@ import {
   parseSessionMapping,
   pendingInputOf,
   rememberSession,
+  rewindPoint,
 } from '../../opencode/sessions/sessions.ts';
 import { isBridgedToolName, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { registerUsage } from '../../opencode/usage/usage.ts';
@@ -94,7 +95,7 @@ const FALLBACK_TITLE = 'Antigravity session';
 const CATALOG_KEY = 'catalog';
 
 /**
- * The plugin-storage key of the OpenCode-to-ACP session ID mapping, used to reopen conversations with `session/resume`.
+ * Saved ACP IDs and pending rewind cuts. A cut replaces its old ID until the next turn opens its own fork.
  */
 const SESSIONS_KEY = 'sessions';
 
@@ -137,7 +138,7 @@ const DELETION_EVENTS = ['session.deleted'] as const;
  * between turns, its first turn forks the parent's `agy` conversation (cut after the last turn kept) instead of
  * starting a new one.
  */
-const FORK_EVENTS = ['session.forked'] as const;
+const FORK_EVENTS = ['session.forked', 'session.revert.committed'] as const;
 
 /**
  * Scopes every hook to the `antigravity` provider: other providers' requests never reach them.
@@ -232,6 +233,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   // Forked OpenCode sessions whose first turn forks their parent's `agy` conversation, by OpenCode session.
   const pendingForks = new Map<string, ForkSource>();
+  const rewinds = new Map<string, Promise<void>>();
 
   // The inbox event carries resolved skills and file bytes. Delivery only names the inbox ID.
   const queuedInputs = new Map<string, Map<string, StoredMessage>>();
@@ -245,11 +247,15 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   let savingSessions = Promise.resolve();
 
   function savedSessionId(sessionID: string): string | undefined {
-    return savedSessions.get(sessionID);
+    const saved = savedSessions.get(sessionID);
+
+    return typeof saved === 'string' ? saved : undefined;
   }
 
   function forkSource(sessionID: string): ForkSource | undefined {
-    return pendingForks.get(sessionID);
+    const saved = savedSessions.get(sessionID);
+
+    return typeof saved === 'object' ? saved : pendingForks.get(sessionID);
   }
 
   function waitForPendingInput(sessionID: string): Promise<void> {
@@ -274,6 +280,8 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   }
 
   async function takePendingInput(sessionID: string, wait: boolean): Promise<PromptMessage | undefined> {
+    await rewinds.get(sessionID);
+
     // OpenCode can apply a summary prepared in the background and call the model before its compaction events reach
     // the plugin: wait for `session.compaction.started` a bounded time rather than refuse the user's message.
     if (wait && !pendingInputs.has(sessionID)) {
@@ -591,7 +599,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     }
   }
 
-  async function forgetSession(sessionID: string): Promise<void> {
+  async function forgetSession(sessionID: string, rewound = false): Promise<void> {
     pendingForks.delete(sessionID);
     queuedInputs.delete(sessionID);
     deliveredInputs.delete(sessionID);
@@ -603,6 +611,21 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     // A turn still open (parked on a tool nobody will answer now) ends before its ACP session closes.
     await runtime.turns.close(sessionID);
     await runtime.forget(sessionID);
+
+    if (rewound) {
+      try {
+        const cut = rewindPoint(await context.session.context({ sessionID }));
+
+        if (cut) {
+          rememberSession(savedSessions, sessionID, cut);
+          saveSessions();
+
+          return;
+        }
+      } catch (error: unknown) {
+        log('could not read the rewound session; it starts a new agy conversation', error);
+      }
+    }
 
     if (savedSessions.delete(sessionID)) {
       saveSessions();
@@ -669,6 +692,18 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
           void forgetSession(sessionID);
         } else if (event.type === 'session.forked') {
           void learnFork(sessionID, event.data.parentID, event.data.boundary);
+        } else if (event.type === 'session.revert.committed') {
+          if (savedSessions.has(sessionID) || pendingForks.has(sessionID)) {
+            const task = forgetSession(sessionID, true);
+
+            rewinds.set(sessionID, task);
+
+            try {
+              await task;
+            } finally {
+              rewinds.delete(sessionID);
+            }
+          }
         } else {
           deliveredInputs.delete(sessionID);
           pendingInputs.delete(sessionID);
@@ -728,6 +763,11 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   try {
     usage = await registerUsage(context.rpc, {
       read: readUsage,
+      session: async (sessionID, signal) => {
+        const session = await runtime.existing(sessionID);
+
+        return session && savedSessions.get(sessionID) === session.id ? session.usage?.(signal) : undefined;
+      },
       now: Date.now,
       log,
     });
@@ -752,7 +792,9 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
     stopEvents.abort();
 
-    await Promise.all([lease.release(), attachments.dispose(), usage?.dispose()]);
+    // A committed cut replaces the old resume ID. Drain it before releasing storage for this location.
+    await Promise.all(rewinds.values());
+    await Promise.all([savingSessions, lease.release(), attachments.dispose(), usage?.dispose()]);
   };
 }
 

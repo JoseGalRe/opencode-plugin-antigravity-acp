@@ -14,6 +14,16 @@ import type { UsageSnapshot } from '../usage/usage.types.ts';
 const NOW = Date.parse('2026-12-09T12:00:00Z');
 
 describe('usageRows', () => {
+  it('shows context and cumulative tokens separately from the account quota', () => {
+    const snapshot = { readAt: NOW, groups: [], session: { used: 200, size: 1000, total: 4321 } };
+
+    expect(isUsageSnapshot(snapshot)).toBe(true);
+    expect(isUsageSnapshot({ ...snapshot, session: null })).toBe(false);
+    expect(usageRows(snapshot, NOW)).toMatchObject([
+      { category: 'Session', description: '200 / 1000 tokens', detail: '20% · 4321 total' },
+    ]);
+  });
+
   it('lists the Gemini windows first and the other groups as Others, with when each resets', () => {
     const snapshot: UsageSnapshot = {
       readAt: NOW,

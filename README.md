@@ -36,7 +36,9 @@ Only `agy` talks to Google.
 ## Requirements
 
 - [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0 or later, which has `agy acp`. Check with
-  `agy acp --help`. Some features need a newer `agy`; each says which.
+  `agy acp --help`. Some features need a newer `agy`; each says which. See the
+  [Antigravity CLI changelog](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md)
+  for changes by version.
 - Signed in once: run `agy login` (`agy` 1.5.28 or later; over SSH it asks you to paste a code), `agy` interactively, or
   `agy acp --login`. `agy login --status` says whether you are signed in, and `agy logout` signs you out.
 - OpenCode 2.4 or later.
@@ -98,26 +100,30 @@ Every option is optional.
 
 - **A provider in OpenCode.** The Gemini models `agy` offers (every model with `"models": "all"`) appear under
   `antigravity/…`, with `agy`'s thinking levels (`low` … `xhigh`) as variants: pick `antigravity/gemini-4-neon#high`
-  like any other model.
+  like any other model. When a model switch also changes the thinking level, the plugin uses the settings returned
+  by `agy` to decide whether it needs to reapply your selected variant.
 - **One `agy` conversation per OpenCode session.** `agy` keeps the conversation; each of your messages is one turn.
   Its thoughts stream as reasoning and its text as the answer.
 - **`agy` runs its own tools**, shown in OpenCode as completed tool calls. When `agy` asks permission, OpenCode's
   [permission rules](https://opencode.ai/docs/permissions/) decide: commands as `shell`, edits as `edit`, reads as
   `read`, searches as `grep`, fetches as `webfetch`, anything else as `antigravity`. With no matching rule OpenCode
-  asks you.
+  asks you. The plugin answers only for the current call. If `agy` offers only a permanent decision, the request
+  is cancelled. Permissions already saved in `agy` can take effect before it asks OpenCode.
 - **`agy` can use OpenCode's tools**: see [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity).
 - **Attachments.** Text files and images go in the prompt, and so do PDFs up to 20 MB with `agy` 1.5.27 or later,
   which its model reads itself. Larger files, other kinds, and PDFs with an older `agy` are written to a private
   temporary directory, removed when OpenCode closes, and `agy` reads them with its own `read` tool. Audio and video
   up to 20 MB go in the prompt too: OpenCode 2.5.0 hands them only to models on Google's own APIs and sends any other
   model "does not support audio input" in their place, so the plugin reads the file back from your message as
-  OpenCode stored it and sends that to `agy`. In OpenChamber this does not work yet: it replaces audio and video with
-  a note naming the saved file before OpenCode sees them, and `agy` cannot open them from there.
+  OpenCode stored it and sends that to `agy`. OpenChamber 2.10.2 sends both the file and a saved-copy note when the
+  model declares the modality. A note alone cannot supply the media bytes. `agy` validates the actual file.
 - **Forks keep the conversation.** Forking a whole `antigravity` session in OpenCode continues `agy`'s conversation in
   the fork (`agy` 1.5.23 or later). With `agy` 1.5.28 or later, so does a fork cut at an earlier message, between two
   turns: the fork's `agy` conversation stops after the last turn it kept. That works for turns answered by this
   version of the plugin or later, which records where each turn ends. A cut inside a turn (between a message and its
   answer), an older `agy`, or turns from an older plugin start a new `agy` conversation.
+- **Rewind.** Once OpenCode commits a revert, the next turn forks after the last retained assistant answer with an
+  `agy` turn reference. The pending cut survives a restart. Without a safe cut the next turn starts fresh.
 - **Skills work; background commands are refused.** Your Antigravity skills and `agy`'s other slash commands
   (`/plan`, `/compact`) run as usual. A message that starts with a command that runs outside your turn (`/schedule`,
   `/goal`, `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) gets an error instead; write the
@@ -206,11 +212,15 @@ rather than used up. It is read again
 after each turn and cached for a minute, and spends no quota; the `updated` event (`rpc.antigravity.updated`) carries
 each change. Call it on the OpenCode server as
 `POST /api/rpc/antigravity/usage?location[directory]=<project>` with `{"input": {}}`, or `{"input": {"refresh": true}}`
-to skip the cache.
+to skip the cache. Include `"sessionID": "ses_…"` in `input` for a point-in-time reading of the current conversation.
+If the session is already open, idle and advertises `/usage`, the plugin asks `agy` for the context tokens `used`,
+the context window `size` and the `total` token count. These counts appear under `session` only in that response,
+never in the shared cache or events. An unavailable or unrecognized report leaves the account figures intact.
 
-In the terminal UI, **Antigravity usage** in the command palette (or `/agy-usage`) shows the Gemini models' 5h and
+In the terminal UI, **Antigravity usage** in the command palette (or `/agy-usage`) shows the current session's
+context when available, followed by the Gemini models' 5h and
 weekly windows, then the other models' as **Others**: how much of each is used and when it resets. The session sidebar
-keeps the same figures under **Antigravity**, updated after each turn: by default only in a session that has used an
+keeps the account figures under **Antigravity**, updated after each turn: by default only in a session that has used an
 `antigravity` model (the `sidebar` option changes that), and never while `agy` reports no quota (not signed in, or
 signed in with an API key). **Antigravity: toggle sidebar** in the palette hides the section or shows it again; the
 TUI remembers that across restarts, ahead of the option. The TUI part is

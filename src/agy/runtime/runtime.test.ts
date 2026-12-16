@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { DEFAULT_AGY_ARGS } from '../process/process.ts';
 
-import { createAgyRuntime } from './runtime.ts';
+import { createAgyRuntime, parseSessionUsage } from './runtime.ts';
 
 import type { AgyRuntime, AgySession, RequestPermission } from './runtime.types.ts';
 
@@ -48,6 +48,71 @@ async function answerOf(session: AgySession, text: string): Promise<string> {
 }
 
 describe('createAgyRuntime edge cases', () => {
+  it('honors an explicit level even when a model switch changed its default, including after a resume', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_effort', DIRECTORY, refuse);
+
+    await session.configure('model', 'gemini-3.8-flash');
+    expect(await answerOf(session, 'default')).toContain('"thought_level":"low"');
+
+    await session.configure('thought_level', 'high');
+    expect(await answerOf(session, 'explicit')).toContain('"thought_level":"high"');
+
+    await answerOf(session, 'drop-session');
+    expect(await answerOf(session, 'resume')).toContain('"thought_level":"high"');
+  });
+
+  it('ignores an incomplete report and stops querying when the server withdraws usage', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_cancel_usage', DIRECTORY, refuse);
+    const signal = new AbortController().signal;
+
+    await vi.waitFor(async () => expect(await session.usage?.(signal)).toBeDefined());
+    await session.configure('model', 'gemini-3.8-flash');
+    expect(await session.usage?.(signal)).toBeUndefined();
+
+    await session.configure('model', 'gemini-4-neon');
+    expect(await session.usage?.(signal)).toBeUndefined();
+  });
+
+  it('shares an advertised session read, keeps it out of turns and declines it after close', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_usage', DIRECTORY, refuse);
+    const signal = new AbortController().signal;
+
+    await vi.waitFor(async () => expect(await session.usage?.(signal)).toMatchObject({ total: 2456 }));
+
+    const read = session.usage?.(signal);
+
+    expect(session.usage?.(signal)).toBe(read);
+
+    const answer = answerOf(session, 'hello');
+
+    await expect(read).resolves.toEqual({ used: 125, size: 1000, total: 2456 });
+    expect(await answer).not.toContain('Total tokens');
+    expect(await session.usage?.(AbortSignal.abort())).toBeUndefined();
+
+    await answerOf(session, 'lose-session');
+    await expect(session.usage?.(signal)).resolves.toBeUndefined();
+
+    await agy.forget('ses_usage');
+    expect(await session.usage?.(signal)).toBeUndefined();
+  });
+
+  it('rejects unknown or invalid session reports rather than reporting zero', () => {
+    expect(parseSessionUsage('### Session\r\n- Context: 30 / 1000 tokens (3.0%)\r\n- Total tokens: 120')).toEqual({
+      used: 30,
+      size: 1000,
+      total: 120,
+    });
+
+    expect(parseSessionUsage('### Quota\n- Total tokens: 30')).toBeUndefined();
+    expect(parseSessionUsage('### Session\n- Context: 0 / 0 tokens (0%)\n- Total tokens: 0')).toBeUndefined();
+  });
+
   it('clears failed connection, catalog and session state when agy cannot start', async () => {
     const { agy, logs } = createRuntime('/nonexistent/agy', [...DEFAULT_AGY_ARGS]);
 
@@ -87,6 +152,31 @@ describe('createAgyRuntime edge cases', () => {
     } finally {
       await older.dispose();
     }
+  });
+
+  it('never copies discarded turns from a server that only forks whole conversations', async () => {
+    runtime = createAgyRuntime({
+      process: {
+        command: process.execPath,
+        args: [FAKE_AGY, ...DEFAULT_AGY_ARGS],
+        cwd: DIRECTORY,
+        extraEnv: { FAKE_AGY_VERSION: '1.5.27' },
+      },
+      log: () => {},
+      idleTimeout: 0,
+    });
+
+    const parent = await runtime.session('ses_parent', DIRECTORY, refuse);
+
+    await answerOf(parent, 'kept');
+    await answerOf(parent, 'discarded');
+
+    const child = await runtime.session('ses_child', DIRECTORY, refuse, undefined, [], undefined, {
+      sessionId: parent.id,
+      messageId: 'step-1',
+    });
+
+    expect(await answerOf(child, 'show-fork')).toBe('forked from: none');
   });
 
   it('forks the session it is given when it has none to resume, and starts a new one when it cannot fork', async () => {
@@ -347,6 +437,10 @@ describe('createAgyRuntime session lifetime', () => {
     expect(await idle.title()).toBe('Agy: push-title idle');
 
     const { allow, turn } = await busyTurn(agy);
+
+    const busy = await agy.existing('ses_busy');
+
+    expect(await busy?.usage?.(new AbortController().signal)).toBeUndefined();
 
     await vi.waitFor(() => expect(agy.existing('ses_idle')).toBeUndefined(), { timeout: 2_000 });
 

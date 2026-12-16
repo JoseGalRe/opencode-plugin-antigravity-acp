@@ -103,6 +103,18 @@ export type AgySession = {
    */
   readonly id: string;
   /**
+   * Reads `/usage` only on an idle session advertising it. Overlapping reads share the first request and its
+   * cancellation. Resolves without counts when unavailable; transport failures are logged.
+   *
+   * @param signal Cancels the read when the RPC caller leaves.
+   * @returns Session token counts, or `undefined` for an unavailable or unrecognized report.
+   * @example
+   * ```ts
+   * const counts = await session.usage?.(signal);
+   * ```
+   */
+  readonly usage?: (signal: AbortSignal) => Promise<SessionUsage | undefined>;
+  /**
    * Sets a session config option, such as the model or the thinking level, when it differs from its current value.
    * Setting the current value again sends nothing.
    *
@@ -148,6 +160,24 @@ export type AgySession = {
    * ```
    */
   readonly title: () => Promise<string | undefined>;
+};
+
+/**
+ * Counts in the session section of `agy acp`'s `/usage` report.
+ */
+export type SessionUsage = {
+  /**
+   * Tokens currently in context.
+   */
+  readonly used: number;
+  /**
+   * Context capacity in tokens, not the automatic compaction threshold.
+   */
+  readonly size: number;
+  /**
+   * Tokens spent over the conversation, including inherited history.
+   */
+  readonly total: number;
 };
 
 /**

@@ -22,6 +22,7 @@ import type {
   RequestPermission,
   SessionActivity,
   SessionOwner,
+  SessionUsage,
 } from './runtime.types.ts';
 import type {
   CreateElicitationRequest,
@@ -54,6 +55,7 @@ const NONE: ReadonlySet<string> = new Set();
 export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   // Turn listeners by ACP session ID, and the OpenCode session (with its permission handler) each belongs to.
   const listeners = new Map<string, (update: SessionUpdate) => void>();
+  const usageCommands = new Set<string>();
   const owners = new Map<string, SessionOwner>();
   const sessions = new Map<string, Promise<AgySession>>();
   const knownSessions = new Map<string, string>();
@@ -216,6 +218,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         const [{ client }, { id }] = await Promise.all([current, session]);
 
         owners.delete(id);
+        usageCommands.delete(id);
         listeners.delete(id);
 
         await client.closeSession({ sessionId: id });
@@ -242,6 +245,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     clearIdleTimer();
     connection = undefined;
     listeners.clear();
+    usageCommands.clear();
     owners.clear();
     sessions.clear();
     bridgedSessions.clear();
@@ -386,6 +390,14 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     try {
       const client = await connectAgyClient(agy.stream, {
         onSessionUpdate: ({ sessionId, update }) => {
+          if (update.sessionUpdate === 'available_commands_update') {
+            if (update.availableCommands.some((command) => command.name === 'usage')) {
+              usageCommands.add(sessionId);
+            } else {
+              usageCommands.delete(sessionId);
+            }
+          }
+
           if (update.sessionUpdate === 'session_info_update' && typeof update.title === 'string') {
             const title = update.title.trim();
             const owner = owners.get(sessionId);
@@ -437,6 +449,32 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
   ) {
     const values = selectedValues(configOptions);
 
+    let reading: Promise<SessionUsage | undefined> | undefined;
+
+    async function readSessionUsage(signal: AbortSignal): Promise<SessionUsage | undefined> {
+      let report = '';
+
+      const collect = (update: SessionUpdate) => {
+        if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+          report += update.content.text;
+        }
+      };
+
+      listeners.set(id, collect);
+
+      try {
+        const response = await client.prompt(
+          { sessionId: id, prompt: [{ type: 'text', text: '/usage' }] },
+          AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+        );
+
+        return response.stopReason === 'end_turn' ? parseSessionUsage(report) : undefined;
+      } finally {
+        listeners.delete(id);
+        reading = undefined;
+      }
+    }
+
     // `agy` answered that it does not have the session open (`-32002`, before doing anything): resume it, set the
     // options the session had again, and send the request once more. Any other failure, or a second one, is the
     // caller's.
@@ -454,7 +492,11 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
         for (const [configId, value] of values) {
           if (resumed.get(configId) !== value) {
-            await client.setConfigOption({ sessionId: id, configId, value });
+            const result = await client.setConfigOption({ sessionId: id, configId, value });
+
+            for (const [key, selected] of selectedValues(result.configOptions)) {
+              resumed.set(key, selected);
+            }
           }
         }
 
@@ -464,18 +506,47 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
     const session: AgySession = {
       id,
+      usage: (signal) => {
+        if (signal.aborted) {
+          return Promise.resolve(undefined);
+        }
+
+        if (reading) {
+          return reading;
+        }
+
+        if (!usageCommands.has(id) || activity.get(sessionID)?.active !== 0) {
+          return Promise.resolve(undefined);
+        }
+
+        reading = busy(sessionID, () => readSessionUsage(signal)).catch((error: unknown) => {
+          options.log('agy session usage failed', error);
+
+          return undefined;
+        });
+
+        return reading;
+      },
       configure: (configId, value) =>
         busy(sessionID, async () => {
+          await reading;
+
           if (values.get(configId) === value) {
             return;
           }
 
-          await recovering(() => client.setConfigOption({ sessionId: id, configId, value }));
+          const result = await recovering(() => client.setConfigOption({ sessionId: id, configId, value }));
 
           values.set(configId, value);
+
+          // A model change can also select a different reasoning level.
+          for (const [key, selected] of selectedValues(result.configOptions)) {
+            values.set(key, selected);
+          }
         }),
       prompt: (prompt, onUpdate, signal) =>
         busy(sessionID, async () => {
+          await reading;
           listeners.set(id, onUpdate);
 
           try {
@@ -545,7 +616,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
           started = await startNew();
         }
-      } else if (forkFrom !== undefined && forksSessions(client.agent)) {
+      } else if (forkFrom !== undefined && forksSessions(client.agent, forkFrom)) {
         // The fork keeps the source's history and appended system prompt text, so nothing is appended again. A cut
         // goes in the `_meta` agy 1.5.28 reads for it, under JetBrains' key; it rejects an unknown `messageId`.
         const cut =
@@ -701,6 +772,28 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 }
 
 /**
+ * Reads only the session heading, never the account's human-readable quota or arbitrary text from a turn.
+ *
+ * @param report Concatenated ACP message chunks.
+ * @returns Counts when `agy` returned its known format, otherwise `undefined`.
+ */
+export function parseSessionUsage(report: string): SessionUsage | undefined {
+  const match = /^### Session\r?\n- Context: (\d+) \/ (\d+) tokens \(\d+(?:\.\d+)?%\)\r?\n- Total tokens: (\d+)\s*$/m.exec(
+    report,
+  );
+
+  if (!match) {
+    return undefined;
+  }
+
+  const used = Number(match[1]);
+  const size = Number(match[2]);
+  const total = Number(match[3]);
+
+  return size > 0 && [used, size, total].every(Number.isSafeInteger) ? { used, size, total } : undefined;
+}
+
+/**
  * The current value of each select config option a session answered with (model, thinking level, mode), by option ID.
  */
 function selectedValues(configOptions: readonly SessionConfigOption[] | null | undefined): Map<string, string> {
@@ -727,8 +820,23 @@ function appendsSystemPrompt(agent: InitializeResponse): boolean {
  * Whether `agy` forks sessions with `session/fork`: it says so in `initialize` (`sessionCapabilities.fork`,
  * agy 1.5.23).
  */
-function forksSessions(agent: InitializeResponse): boolean {
-  return fieldOf(fieldOf(agent.agentCapabilities, 'sessionCapabilities'), 'fork') !== undefined;
+function forksSessions(agent: InitializeResponse, source: ForkSource): boolean {
+  if (fieldOf(fieldOf(agent.agentCapabilities, 'sessionCapabilities'), 'fork') === undefined) {
+    return false;
+  }
+
+  if (source.messageId === undefined) {
+    return true;
+  }
+
+  // Older servers silently copy the whole conversation. Never restore turns the user discarded.
+  const version = agent.agentInfo?.version;
+
+  return (
+    typeof version === 'string' &&
+    /^\d+\.\d+\.\d+$/.test(version) &&
+    version.localeCompare('1.5.28', 'en', { numeric: true }) >= 0
+  );
 }
 
 function fieldOf(value: unknown, key: string): unknown {

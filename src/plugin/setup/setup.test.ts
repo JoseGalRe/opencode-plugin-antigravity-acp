@@ -89,6 +89,7 @@ type CompactionEvent =
   | { type: 'session.step.started'; data: { sessionID: string } }
   | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
   | { type: 'session.deleted'; data: { sessionID: string } }
+  | { type: 'session.revert.committed'; data: { sessionID: string; to: string } }
   | {
       type: 'session.forked';
       data: { sessionID: string; parentID: string; boundary: { type: 'before' | 'through'; messageID: string } };
@@ -976,6 +977,16 @@ describe('setup', () => {
 
     expect(await harness.callUsage({})).toEqual((harness.usageEvents[0] as { data: unknown }).data);
 
+    await vi.waitFor(async () =>
+      expect(await harness.callUsage({ sessionID: 'ses_usage' })).toMatchObject({
+        session: { used: 125, size: 1000, total: 2456 },
+      }),
+    );
+
+    expect(await harness.callUsage({ sessionID: 'ses_other' })).not.toHaveProperty('session');
+    expect(await harness.callUsage({})).not.toHaveProperty('session');
+    expect(harness.usageEvents).toHaveLength(1);
+
     await cleanup();
 
     expect(harness.usageDisposals()).toBe(1);
@@ -1055,6 +1066,21 @@ describe('setup', () => {
     expect(await answer('ses_dropped', 'show-fork')).toBe('forked from: none');
   });
 
+  it('saves a committed cut instead of the discarded resume ID even when the location closes before another turn', async () => {
+    const harness = createHarness({ initialStorage: { sessions: { ses_kept: 'fake-session-previous' } } });
+    const dispose = await setup(harness.context);
+
+    const cut = { sessionId: 'fake-session-previous', messageId: 'step-1' };
+
+    harness.setSessionMessages([{ id: 'a1', type: 'assistant', native: cut }]);
+    harness.emitEvent({ type: 'session.revert.committed', data: { sessionID: 'ses_kept', to: 'u2' } });
+
+    await Promise.resolve();
+    await dispose();
+
+    expect(harness.storage.get('sessions')).toEqual({ ses_kept: cut });
+  });
+
   it('cuts the agy conversation after the last turn a fork kept, and starts anew when the cut splits a turn', async () => {
     const harness = createHarness();
 
@@ -1099,6 +1125,27 @@ describe('setup', () => {
 
     expect(textOf(await partsOf('ses_first', 'show-fork'))).toBe(`forked from: ${parentAgyId} at step-1`);
     expect(textOf(await partsOf('ses_split', 'show-fork'))).toBe('forked from: none');
+
+    harness.setSessionMessages([
+      { id: 'u1', type: 'user', text: 'hello' },
+      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-1' } },
+      { id: 'replacement', type: 'user', text: 'show-fork' },
+    ]);
+
+    const committed = { type: 'session.revert.committed', data: { sessionID: 'ses_parent', to: 'u2' } } as const;
+
+    harness.emitEvent(committed);
+    expect(textOf(await partsOf('ses_parent', 'show-fork'))).toBe(`forked from: ${parentAgyId} at step-1`);
+
+    harness.setSessionMessages([]);
+    harness.emitEvent(committed);
+    expect(textOf(await partsOf('ses_parent', 'show-fork'))).toBe('forked from: none');
+
+    harness.setSessionMessages(new Error('context unavailable'));
+    harness.emitEvent(committed);
+    expect(textOf(await partsOf('ses_parent', 'show-fork'))).toBe('forked from: none');
+
+    harness.emitEvent({ ...committed, data: { sessionID: 'other', to: 'u1' } });
   });
 
   it('reads back the audio OpenCode refused from the stored message, and leaves the refusal when it cannot', async () => {

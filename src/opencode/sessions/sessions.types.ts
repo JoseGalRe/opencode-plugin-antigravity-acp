@@ -4,6 +4,12 @@
 export const MAX_SAVED_SESSIONS: number = 200;
 
 /**
+ * A conversation to resume (its ACP ID), or a committed rewind to fork before the next turn. Older plugin
+ * versions ignore the object form rather than resuming the discarded conversation.
+ */
+export type SavedSession = string | AgyTurnRef;
+
+/**
  * Where OpenCode cut a forked session's copy of its parent, as `session.forked` reports it.
  */
 export type ForkBoundary = {

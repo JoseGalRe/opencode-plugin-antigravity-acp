@@ -160,6 +160,38 @@ describe('toAcpPrompt', () => {
     });
   });
 
+  it('keeps a saved-copy note alongside the media without reading its path or duplicating the bytes', async () => {
+    const note = '[clip.mp4](/tmp/clip.mp4)\nThe same file is attached to this message.\n';
+
+    const prompt: PromptMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'file', filename: 'track.wav', mediaType: 'audio/wav', data: 'AAAA' },
+          { type: 'text', text: refusal('clip.mp4', 'video') },
+          { type: 'file', filename: 'clip.mp4', mediaType: 'text/plain', data: Buffer.from(note) },
+          { type: 'file', filename: 'report.pdf', mediaType: 'application/pdf', data: 'JVBERg==' },
+        ],
+      },
+    ];
+
+    const held: HeldFile[] = [{ filename: 'clip.mp4', mediaType: 'video/mp4', data: 'AQID' }];
+
+    await expect(
+      toAcpPrompt(
+        prompt,
+        refuseStaging,
+        () => Promise.resolve(true),
+        () => Promise.resolve(held),
+      ),
+    ).resolves.toEqual([
+      { type: 'audio', mimeType: 'audio/wav', data: 'AAAA' },
+      { type: 'resource', resource: { uri: 'file:///clip.mp4', mimeType: 'video/mp4', blob: 'AQID' } },
+      { type: 'resource', resource: { uri: 'file:///clip.mp4', mimeType: 'text/plain', text: note } },
+      { type: 'resource', resource: { uri: 'file:///report.pdf', mimeType: 'application/pdf', blob: 'JVBERg==' } },
+    ]);
+  });
+
   it('embeds audio, video and PDF up to 20 MB when agy takes them, and links larger and other files', async () => {
     const staged: StagedFile[] = [];
 

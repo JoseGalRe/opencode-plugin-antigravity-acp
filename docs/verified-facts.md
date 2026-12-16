@@ -10,6 +10,9 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Protocol, sessions and models
 
+- Checked 2026-12-16 with `agy acp` 1.5.32: `session/set_config_option` returned the selected model and
+  `thought_level` together. Neon and Hydrogen both kept `high` in this check. A change to `low` on a model switch
+  is a regression test scenario, not an observed default for those two models.
 - ACP protocol version 1; `agentInfo.name` is `Antigravity ACP Server` (1.5.16, 2026-11-24).
 - Capabilities: `loadSession`; sessions `resume`, `close`, `load`, `list`, `additionalDirectories`; prompts with images
   and embedded context, no audio; `_meta.antigravity.systemPrompt.append`. No MCP http/sse unless
@@ -49,6 +52,9 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Turns, usage and compaction
 
+- On 2026-12-16 `agy acp` 1.5.32 advertised `usage` in `available_commands_update`. On a fresh session `/usage`
+  returned `agent_message_chunk` text with `### Session`, `- Context: 0 / 1048576 tokens (0%)` and
+  `- Total tokens: 0`, followed by `### Quota`, then `end_turn`. Nonzero counts are tested with the fixture.
 - `session/prompt` answers with `usage` (unstable in ACP, missing from the SDK's stable types): per-turn counts where
   `inputTokens` excludes `cachedReadTokens`, `outputTokens` includes `thoughtTokens`, and on a single-step turn
   `totalTokens` equals the turn's last `usage_update.used`. On multi-step turns (with tool calls), `usage` sums every
@@ -179,6 +185,12 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   with the right path (the result came back).
 
 ## OpenCode (2.4.1 on 2026-11-24, unless noted)
+
+- OpenCode 2.5.1 source (2026-12-16): `session.revert.committed` carries `sessionID` and `to`. The projector
+  removes the message at `to` and all later messages. A replacement prompt can already follow the retained turn.
+- OpenChamber v2.10.2 source (2026-12-16), `packages/ui/src/sync/model-attachment-paths.ts`: declared audio and
+  video take the `file-and-path` route. The file is kept alongside a text note. This is a source check, not a live
+  end-to-end playback test.
 
 ### The provider and `doStream`
 

@@ -1,11 +1,5 @@
 import type { PermissionCheck } from './permission.types.ts';
-import type {
-  PermissionOption,
-  PermissionOptionKind,
-  RequestPermissionRequest,
-  RequestPermissionResponse,
-  ToolKind,
-} from '@agentclientprotocol/sdk';
+import type { PermissionOption, RequestPermissionRequest, RequestPermissionResponse, ToolKind } from '@agentclientprotocol/sdk';
 
 /**
  * The OpenCode permission action for each ACP tool kind; kinds missing here use `antigravity`.
@@ -21,15 +15,6 @@ const ACTIONS: Readonly<Partial<Record<ToolKind, string>>> = {
 };
 
 const FALLBACK_ACTION = 'antigravity';
-
-/**
- * The options to look for, best first, when the user allows or rejects. Only one-time answers: OpenCode keeps its own
- * "always" decisions, so `agy` is never told to remember one.
- */
-const PREFERRED: Readonly<Record<'allow' | 'reject', readonly PermissionOptionKind[]>> = {
-  allow: ['allow_once', 'allow_always'],
-  reject: ['reject_once', 'reject_always'],
-};
 
 /**
  * Describes an `agy` permission request in the terms of OpenCode's permission rules.
@@ -57,23 +42,18 @@ export function permissionCheckFor(request: RequestPermissionRequest): Permissio
 }
 
 /**
- * Answers a permission request with the option that matches the user's decision.
+ * Answers only for this call. OpenCode owns persistent decisions; a one-time answer must never become a saved rule.
  *
  * @param options The options `agy` offered.
  * @param allowed Whether OpenCode allowed the action.
  *
- * @returns The selected option, or `cancelled` when `agy` offered none of that kind.
+ * @returns The one-time option or `cancelled` when only a persistent decision would match.
  */
 export function answerPermission(options: readonly PermissionOption[], allowed: boolean): RequestPermissionResponse {
-  for (const kind of PREFERRED[allowed ? 'allow' : 'reject']) {
-    const option = options.find((candidate) => candidate.kind === kind);
+  const kind = allowed ? 'allow_once' : 'reject_once';
+  const option = options.find((candidate) => candidate.kind === kind);
 
-    if (option) {
-      return { outcome: { outcome: 'selected', optionId: option.optionId } };
-    }
-  }
-
-  return { outcome: { outcome: 'cancelled' } };
+  return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
 }
 
 /**

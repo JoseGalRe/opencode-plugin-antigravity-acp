@@ -130,11 +130,13 @@ function setup(context: Plugin.Context): Plugin.Cleanup {
     let message = 'The quota came in an unknown shape.';
 
     try {
-      const snapshot = await rpc.usage({}, { location });
+      const route = context.ui.router.current();
+      const snapshot = await rpc.usage(route.type === 'session' ? { sessionID: route.sessionID } : {}, { location });
 
       const options = isUsageSnapshot(snapshot) ? usageRows(snapshot, Date.now()) : [];
 
-      show(snapshot);
+      // Session counts are a point-in-time reading, not part of the sidebar's live account updates.
+      setRows(options.filter((row) => row.category !== 'Session'));
 
       if (options.length > 0) {
         await context.ui.dialog.select({ title: TITLE, options });

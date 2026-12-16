@@ -401,7 +401,7 @@ agent()
               _meta: { antigravity: { tier: true, systemPrompt: { append: true } } },
             },
           }),
-      agentInfo: { name: 'Fake ACP Server', version: '0.0.0' },
+      agentInfo: { name: 'Fake ACP Server', version: process.env['FAKE_AGY_VERSION'] ?? '1.5.32' },
       _meta: { args: process.argv.slice(2), cwd: process.cwd() },
     };
   })
@@ -417,6 +417,7 @@ agent()
         update: {
           sessionUpdate: 'available_commands_update',
           availableCommands: [
+            { name: 'usage', description: 'Show session usage.' },
             { name: 'compact', description: 'Compact the conversation now.' },
             { name: 'schedule', description: 'Run an instruction on a recurring schedule.' },
             { name: 'code-review', description: 'Review the changes since a fixed point.' },
@@ -511,9 +512,20 @@ agent()
 
     if ('value' in params && typeof params.value === 'string') {
       options.get(params.sessionId)?.set(params.configId, params.value);
+
+      if (params.configId === 'model' && params.value === 'gemini-3.8-flash') {
+        options.get(params.sessionId)?.set('thought_level', 'low');
+      }
     }
 
-    return { configOptions: [] };
+    const selected = options.get(params.sessionId);
+
+    return {
+      configOptions: configOptions().map((option) => ({
+        ...option,
+        currentValue: selected?.get(option.id) ?? option.currentValue,
+      })),
+    };
   })
   .onRequest('session/prompt', async ({ params, client }) => {
     const { sessionId } = params;
@@ -522,6 +534,28 @@ agent()
 
     const text = params.prompt.map((block) => (block.type === 'text' ? block.text : `[${block.type}]`)).join(' ');
     const selected = Object.fromEntries(options.get(sessionId) ?? []);
+
+    if (text === '/usage') {
+      await client.notify('session/update', { sessionId, update: { sessionUpdate: 'usage_update', used: 125, size: 1000 } });
+
+      if (selected['model'] === 'gemini-3.8-flash') {
+        await client.notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'available_commands_update', availableCommands: [] },
+        });
+
+        return { stopReason: 'cancelled' };
+      }
+
+      for (const chunk of ['### Session\n- Context: 125 / 1000 tokens (13%)\n', '- Total tokens: 2456\n\n### Quota\n']) {
+        await client.notify('session/update', {
+          sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } },
+        });
+      }
+
+      return { stopReason: 'end_turn' };
+    }
 
     // The session is let go of once this turn ends, with its options; `lose-session` for good.
     if (text.includes('drop-session') || text.includes('lose-session')) {
