@@ -83,18 +83,46 @@ options; list the plugin in your global config to set them.
 
 Every option is optional.
 
-| Option         | Default     | What it does                                                                                                 |
-| -------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `command`      | `"agy"`     | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
-| `args`         | `[]`        | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
-| `autoCompact`  | `agy`'s     | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
-| `idleTimeout`  | `"10m"`     | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
-| `tools`        | `true`      | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
-| `toolsPrompt`  | `true`      | The note on those tools in `agy`'s system prompt and the Code Mode catalog; your own text, or `false`        |
-| `catalogLimit` | `4096`      | The most characters of the Code Mode catalog                                                                 |
-| `excludeTools` | `[]`        | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
-| `models`       | `"gemini"`  | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
-| `sidebar`      | `"session"` | When the TUI's sidebar shows your quota: in sessions that used `antigravity`, `"always"`, or `"off"`         |
+| Option            | Default     | What it does                                                                                                 |
+| ----------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
+| `command`         | `"agy"`     | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
+| `args`            | `[]`        | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
+| `autoCompact`     | `agy`'s     | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
+| `idleTimeout`     | `"10m"`     | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
+| `tools`           | `true`      | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
+| `toolsPromptMode` | `"default"` | [Tool guidance](#custom-instructions): `"default"`, `"append"`, `"override"` or `"off"`                      |
+| `toolsPromptText` | —           | Your instructions for `"append"` or `"override"`                                                             |
+| `toolsPrompt`     | `true`      | Legacy boolean or replacement text, used only when `toolsPromptMode` is omitted                              |
+| `catalogLimit`    | `4096`      | The most characters of the Code Mode catalog                                                                 |
+| `excludeTools`    | `[]`        | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
+| `models`          | `"gemini"`  | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
+| `sidebar`         | `"session"` | When the TUI's sidebar shows your quota: in sessions that used `antigravity`, `"always"`, or `"off"`         |
+
+### Custom instructions
+
+> [!WARNING]
+> You alone are responsible for your custom instructions and their consequences, including data loss, quota use,
+> violations of applicable terms and account restrictions. The plugin does not review their intent. Never include secrets.
+
+To add your own guidance after the plugin's note, set these fields in the plugin's `options`:
+
+```json
+{
+  "toolsPromptMode": "append",
+  "toolsPromptText": "Prefer pnpm for package management. Reply in Spanish."
+}
+```
+
+- `default` uses the plugin's note and ignores the text field.
+- `append` adds your text after the note. `override` replaces only the note, not `agy`'s own system instructions.
+  Both require nonblank `toolsPromptText` and keep the Code Mode catalog.
+- `off` omits the note and the catalog. To disable tool sharing itself, set `tools` to `false`.
+
+Start a new conversation after changing these settings. `agy` keeps the original note when it resumes a session.
+The plugin sends the note only when the tools bridge is active and `agy` supports the system prompt extension.
+
+An explicit `toolsPromptMode` takes precedence over `toolsPrompt`. Without a mode, the legacy `toolsPrompt` still
+accepts `true` (default note), `false` or blank text (off), or a string (replacement note).
 
 ## What you get
 
@@ -147,7 +175,7 @@ runs it like any of its own tool calls, under your permission rules and in OpenC
 OpenCode checks the call itself. `agy` starts the server as `node <plugin file> --antigravity-acp-bridge …`, so Node.js
 must be on your `PATH`.
 
-**What `agy` is told**, built from the tools themselves:
+**What `agy` is told by default:**
 
 1. **A short note at the end of `agy`'s system prompt**, sent once per conversation (`agy` keeps it, never with your
    messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through. `agy`
@@ -162,10 +190,10 @@ must be on your `PATH`.
    group of tools its code can reach (`- mdn_mozilla: get-compat, get-doc, search`), and how to find the rest with
    `await search("<words>")`. It is read from OpenCode each time a conversation starts or resumes.
 
-Neither carries anything of OpenCode's system prompt, your instructions or the conversation. Together they cost a few
-hundred tokens per model call (Gemini caches them). `catalogLimit` caps the catalog (4,096 characters, about 1,000
-tokens, by default), dropping descriptions first, then whole groups; `toolsPrompt` replaces the note with your own text
-(the catalog stays) or turns both off (`false`). [`docs/tools-bridge.md`](docs/tools-bridge.md) has the details.
+Neither copies OpenCode's system prompt, instructions or conversation. Together they cost a few hundred tokens per
+model call (Gemini caches them). `catalogLimit` caps the catalog (4,096 characters, about 1,000 tokens, by default),
+dropping descriptions first, then whole groups. See [Custom instructions](#custom-instructions) to change the note
+and [`docs/tools-bridge.md`](docs/tools-bridge.md) for the protocol details.
 
 **Leaving tools out.** The plugin names no other plugin's tools. Two generic ways keep a tool away from `agy`:
 

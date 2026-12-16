@@ -8,7 +8,7 @@ export const DEFAULT_IDLE_TIMEOUT: number = 10 * 60 * 1_000;
 
 /**
  * The plugin's options, read from its entry in `opencode.json(c)`:
- * `{ "package": "@josegalre/opencode-plugin-antigravity-acp", "options": { "command": "agy", "args": ["--sandbox"], "autoCompact": "80%", "idleTimeout": "10m", "tools": true, "toolsPrompt": true, "catalogLimit": 4096, "excludeTools": [], "models": "gemini" } }`.
+ * `{ "package": "@josegalre/opencode-plugin-antigravity-acp", "options": { "command": "agy", "args": ["--sandbox"], "autoCompact": "80%", "idleTimeout": "10m", "tools": true, "toolsPromptMode": "default", "catalogLimit": 4096, "excludeTools": [], "models": "gemini" } }`.
  */
 export type AntigravityOptions = {
   /**
@@ -39,10 +39,10 @@ export type AntigravityOptions = {
    */
   readonly tools: boolean;
   /**
-   * What `agy` is told about OpenCode's tools. A new ACP session with the bridge appends to `agy`'s system prompt
-   * `true` (default) the plugin's fixed rules (`TOOLS_RULES` in `src/opencode/tools/`), a string instead of them
-   * (trimmed), or `false` nothing. Unless `false`, the bridged `execute`'s description also carries the Code Mode
-   * catalog. An empty string reads as `false`.
+   * The resolved guidance for a new ACP session with the bridge. `toolsPromptMode` selects the plugin's rules
+   * (`default` → `true`), a string with the trimmed `toolsPromptText` after the rules (`append`) or instead of
+   * them (`override`), or neither guidance nor Code Mode catalog (`off` → `false`). Only when the mode is omitted
+   * does the legacy `toolsPrompt` apply: `true` by default, a replacement string, or `false` for off or blank text.
    */
   readonly toolsPrompt: boolean | string;
   /**

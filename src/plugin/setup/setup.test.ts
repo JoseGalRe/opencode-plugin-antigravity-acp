@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
 import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/language-model.types.ts';
-import { TOOLS_PROMPT } from '../../opencode/tools/tools.types.ts';
+import { TOOLS_PROMPT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
 
 import { createSetup } from './setup.ts';
 
@@ -912,8 +912,20 @@ describe('setup', () => {
     expect((late ? await collect(late.stream) : []).map((part) => part.type)).toEqual(['stream-start', 'finish']);
   });
 
-  it('passes the toolsPrompt option to the sessions it opens with the bridge', async () => {
-    const harness = createHarness({ options: { toolsPrompt: '  Ask me with question.  ' } });
+  it.each([
+    { mode: 'legacy', options: { toolsPrompt: '  Ask me with question.  ' }, expected: 'Ask me with question.' },
+    {
+      mode: 'append',
+      options: { toolsPromptMode: 'append', toolsPromptText: '  Use pnpm.\nReply in Spanish.  ', toolsPrompt: false },
+      expected: `${TOOLS_RULES}\n\nUse pnpm.\nReply in Spanish.`,
+    },
+    {
+      mode: 'override',
+      options: { toolsPromptMode: 'override', toolsPromptText: '  Use pnpm.  ', toolsPrompt: 'Old rules' },
+      expected: 'Use pnpm.',
+    },
+  ])('sends the $mode guidance to a new session with the bridge', async ({ options, expected }) => {
+    const harness = createHarness({ options });
 
     cleanups.push(await setup(harness.context));
 
@@ -923,7 +935,7 @@ describe('setup', () => {
       tools: [SKILL_TOOL],
     });
 
-    expect(textOf(turn ? await collect(turn.stream) : [])).toBe('append: Ask me with question.');
+    expect(textOf(turn ? await collect(turn.stream) : [])).toBe(`append: ${expected}`);
   });
 
   it('registers and runs only Gemini models by default, and every model agy offers with models set to all', async () => {

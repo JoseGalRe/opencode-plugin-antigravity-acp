@@ -57,6 +57,25 @@ describe('readOptions', () => {
     expect(() => readOptions({ toolsPrompt: 1 })).toThrow('`toolsPrompt`');
   });
 
+  it('uses an explicit mode before the legacy setting and leaves inactive drafts out of the prompt', () => {
+    const draft = { toolsPromptText: 'Unsaved instructions' };
+
+    expect(readOptions(draft).toolsPrompt).toBe(true);
+    expect(readOptions({ ...draft, toolsPrompt: false, toolsPromptMode: 'default' }).toolsPrompt).toBe(true);
+    expect(readOptions({ ...draft, toolsPrompt: 'Old rules', toolsPromptMode: 'off' }).toolsPrompt).toBe(false);
+    expect(readOptions({ ...draft, toolsPrompt: 'Old rules' }).toolsPrompt).toBe('Old rules');
+  });
+
+  it('rejects invalid modes and missing or blank custom instructions', () => {
+    expect(() => readOptions({ toolsPromptMode: 'replace' })).toThrow('`toolsPromptMode`');
+    expect(() => readOptions({ toolsPromptMode: 'append', toolsPromptText: ['text'] })).toThrow('`toolsPromptText`');
+
+    for (const toolsPromptMode of ['append', 'override']) {
+      expect(() => readOptions({ toolsPromptMode })).toThrow('`toolsPromptText`');
+      expect(() => readOptions({ toolsPromptMode, toolsPromptText: ' \n ' })).toThrow('`toolsPromptText`');
+    }
+  });
+
   it('turns the tools bridge off', () => {
     expect(readOptions({ tools: false })).toMatchObject({ tools: false });
     expect(() => readOptions({ tools: 'no' })).toThrow('`tools`');

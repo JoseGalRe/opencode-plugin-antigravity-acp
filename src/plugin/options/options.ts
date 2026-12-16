@@ -1,5 +1,5 @@
 import { MODEL_SCOPES } from '../../opencode/models/models.types.ts';
-import { CATALOG_LIMIT } from '../../opencode/tools/tools.types.ts';
+import { CATALOG_LIMIT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
 
 import { DEFAULT_IDLE_TIMEOUT } from './options.types.ts';
 
@@ -37,7 +37,6 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     autoCompact,
     idleTimeout,
     tools = true,
-    toolsPrompt = true,
     catalogLimit = CATALOG_LIMIT,
     excludeTools = [],
     models = 'gemini',
@@ -77,7 +76,7 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
   }
 
   const timeout = idleTimeout === undefined ? DEFAULT_IDLE_TIMEOUT : readIdleTimeout(idleTimeout);
-  const prompt = readToolsPrompt(toolsPrompt);
+  const prompt = readToolsPrompt(options);
   const excluded = excludeTools.map((pattern) => pattern.trim());
 
   const read = {
@@ -112,18 +111,50 @@ function readAutoCompact(value: unknown): string {
   );
 }
 
-function readToolsPrompt(value: unknown): boolean | string {
-  if (typeof value === 'boolean') {
-    return value;
+function readToolsPrompt(options: Readonly<Record<string, unknown>>): boolean | string {
+  const { toolsPrompt = true, toolsPromptMode, toolsPromptText } = options;
+
+  if (toolsPromptText !== undefined && typeof toolsPromptText !== 'string') {
+    throw new Error('The antigravity plugin option `toolsPromptText` must be a string');
   }
 
-  if (typeof value === 'string') {
-    const text = value.trim();
+  switch (toolsPromptMode) {
+    case 'default': {
+      return true;
+    }
 
-    return text.length > 0 ? text : false;
+    case 'off': {
+      return false;
+    }
+
+    case 'append':
+    case 'override': {
+      const text = toolsPromptText?.trim();
+
+      if (!text) {
+        throw new Error(`The antigravity plugin option \`toolsPromptText\` must be non-empty in "${toolsPromptMode}" mode`);
+      }
+
+      return toolsPromptMode === 'append' ? `${TOOLS_RULES}\n\n${text}` : text;
+    }
+
+    case undefined: {
+      // Older configurations use a boolean or the replacement text itself.
+      if (typeof toolsPrompt === 'boolean') {
+        return toolsPrompt;
+      }
+
+      if (typeof toolsPrompt === 'string') {
+        return toolsPrompt.trim() || false;
+      }
+
+      throw new Error('The antigravity plugin option `toolsPrompt` must be true, false or a string');
+    }
+
+    default: {
+      throw new Error('The antigravity plugin option `toolsPromptMode` must be "default", "append", "override" or "off"');
+    }
   }
-
-  throw new Error('The antigravity plugin option `toolsPrompt` must be true, false or a string');
 }
 
 function durationUnitMs(unit: string): number {
