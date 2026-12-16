@@ -2,7 +2,7 @@
 
 What was checked by running the real binaries, with the version and date of each check. Recheck a fact before
 relying on it after an upgrade; the `aisdk` hooks are not in OpenCode's public plugin docs. How to check without
-spending quota: `node scripts/smoke-agy.ts --session` for `agy`, and the built plugin in `opencode run --standalone`
+spending quota: `pnpm smoke` for `agy`, and the built plugin in `opencode run --standalone`
 against `tests/fixtures/fake-agy.ts` for OpenCode (see "Testing against OpenCode" below). A check with the real model
 costs about 20k tokens of `gemini-4-neon` per turn.
 
@@ -111,7 +111,7 @@ interaction (`https://example.invalid/`, never opened) via MCP `elicitation/crea
 - There was no open MCP elicitation to hold past 180 s. This does not establish that a pending question pauses a
   tool deadline, or how a server configured outside ACP behaves. The 1.5.28 changelog entry about unbounded
   interactive root prompts does not establish forwarding over ACP.
-- `node scripts/smoke-agy.ts` reported `oauth-personal`, `gemini-api-key` and `agent-platform` as authentication
+- `node scripts/agy/smoke/smoke.ts` reported `oauth-personal`, `gemini-api-key` and `agent-platform` as authentication
   methods. No sign-in or account change was attempted. This does not establish URL or request-scoped elicitation
   during authentication.
 

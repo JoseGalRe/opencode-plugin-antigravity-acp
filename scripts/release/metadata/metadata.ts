@@ -1,4 +1,23 @@
-import type { Repository } from './release-lib.types.ts';
+import type { ReleaseTarget, Repository } from './metadata.types.ts';
+
+/**
+ * Selects the release server without forwarding the clone's named credential to an override.
+ *
+ * @param override The optional `RELEASE_URL` for this invocation.
+ * @param localUrl The clone's configured server, or an empty string if unset.
+ * @param localTokenEnv The clone's token variable name, defaulting to `RELEASE_TOKEN`.
+ *
+ * @returns The destination and token variable name, or `null` for a missing or invalid server.
+ */
+export function releaseTarget(override: string | undefined, localUrl: string, localTokenEnv: string): ReleaseTarget | null {
+  const url = URL.parse(override || localUrl);
+
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || /[?#]/.test(url.href)) {
+    return null;
+  }
+
+  return { base: url.href.replace(/\/+$/, ''), tokenEnv: override ? 'RELEASE_TOKEN' : localTokenEnv };
+}
 
 /**
  * The CHANGELOG.md section of a version: everything under its `## <version>` heading up to the next `## ` heading,

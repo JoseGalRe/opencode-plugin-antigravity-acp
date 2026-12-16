@@ -92,7 +92,10 @@ holding the module, its `*.types.ts` and its `*.test.ts` (`src/opencode/turn/tur
 - `src/acp/client/`: the ACP client on the official SDK (`@agentclientprotocol/sdk`).
 - `tests/fixtures/`: `fake-agy.ts`, an ACP server shaped like `agy` (its header lists the trigger prompts), and
   `mcp-bridge.ts`, the bridge's MCP server without the bundle.
-- `scripts/smoke-agy.ts`: talks to the real `agy` without prompting (no quota): `node scripts/smoke-agy.ts --session`.
+- `scripts/<domain>/<name>/`: every script has its own folder with `<name>.ts` and `<name>.test.ts`.
+  Put its types in `<name>.types.ts` when needed.
+  `agy/` probes the real CLI without prompting (`pnpm smoke`), `ci/` holds workflow entry points, and `release/`
+  handles release metadata, notes and publishing to `origin`.
 
 ## Toolchain
 
@@ -132,8 +135,8 @@ in new code.
 - Functions and closures only; no classes. Strict TypeScript; no `any`, `enum` or non-null assertions.
 - `isolatedDeclarations` is on: every export carries an explicit type (`export const CLIENT_INFO: Implementation`,
   explicit return types), not an inferred or `as const satisfies` one.
-- Scripts run directly with Node (`node scripts/x.ts`): keep code erasable, and write every relative import, `import
-  type` included, with its `.ts` extension.
+- Scripts run directly with Node. Keep code erasable, and write every relative import, `import type` included, with
+  its `.ts` extension.
 - Call a standard API directly at the call site rather than through a one-line pass-through helper that only names
   it (such as `Object.fromEntries(map)`).
 

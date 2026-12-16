@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 
-import { assetName, changelogSection, repositoryOf } from './release-lib.ts';
+import { assetName, changelogSection, releaseTarget, repositoryOf } from './metadata.ts';
 
 const CHANGELOG = `# opencode-plugin-antigravity-acp
 
@@ -30,18 +30,46 @@ describe('changelogSection', () => {
   });
 });
 
+describe('releaseTarget', () => {
+  it('keeps the path prefix and selects the credential configured for this clone', () => {
+    expect(releaseTarget(undefined, 'https://example.org/git/', 'ORIGIN_TOKEN')).toEqual({
+      base: 'https://example.org/git',
+      tokenEnv: 'ORIGIN_TOKEN',
+    });
+  });
+
+  it('does not select the clone credential for a different server', () => {
+    expect(releaseTarget('http://example.net:8080', 'https://example.org', 'ORIGIN_TOKEN')).toEqual({
+      base: 'http://example.net:8080',
+      tokenEnv: 'RELEASE_TOKEN',
+    });
+  });
+
+  it('rejects missing or invalid destinations before a push', () => {
+    for (const url of [
+      '',
+      'ssh://example.org',
+      'https://user@example.org',
+      'https://example.org/?q',
+      'https://example.org/#',
+    ]) {
+      expect(releaseTarget(undefined, url, 'ORIGIN_TOKEN')).toBeNull();
+    }
+  });
+});
+
 describe('repositoryOf', () => {
   it('reads SSH and HTTP remotes', () => {
     const expected = { owner: 'josegalre', name: 'opencode-plugin-antigravity-acp' };
 
-    expect(repositoryOf('localhost:josegalre/opencode-plugin-antigravity-acp.git')).toEqual(expected);
-    expect(repositoryOf('ssh://gitea@127.0.0.1:753/josegalre/opencode-plugin-antigravity-acp.git')).toEqual(expected);
-    expect(repositoryOf('http://127.0.0.1:7531/josegalre/opencode-plugin-antigravity-acp/\n')).toEqual(expected);
+    expect(repositoryOf('git@example.org:josegalre/opencode-plugin-antigravity-acp.git')).toEqual(expected);
+    expect(repositoryOf('ssh://git@example.org:2222/josegalre/opencode-plugin-antigravity-acp.git')).toEqual(expected);
+    expect(repositoryOf('https://example.org/josegalre/opencode-plugin-antigravity-acp/\n')).toEqual(expected);
   });
 
   it('is unknown for a remote without owner and name', () => {
     expect(repositoryOf('')).toBeNull();
-    expect(repositoryOf('localhost')).toBeNull();
+    expect(repositoryOf('example.org')).toBeNull();
   });
 });
 

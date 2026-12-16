@@ -1,14 +1,9 @@
-// Talks to the real `agy acp` without prompting, so it spends no quota:
-// `initialize`, and with `--session` a `session/new` and `session/close` too,
-// which show the models and options `agy` offers this client.
-//
-//   node scripts/smoke-agy.ts [--session] [--agy <path>]
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { parseArgs } from 'node:util';
 
-import { connectAgyClient } from '../src/acp/client/client.ts';
-import { DEFAULT_AGY_ARGS, spawnAgy } from '../src/agy/process/process.ts';
+import { connectAgyClient } from '../../../src/acp/client/client.ts';
+import { DEFAULT_AGY_ARGS, spawnAgy } from '../../../src/agy/process/process.ts';
 
 const { values } = parseArgs({
   options: {

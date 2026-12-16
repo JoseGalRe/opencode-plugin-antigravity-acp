@@ -329,7 +329,7 @@ pnpm install       # also points git at the hooks in .vite-hooks/
 pnpm ready         # format check, lint, type check and tests with coverage
 pnpm build         # dist/index.js, dependencies included
 pnpm smoke         # talks to your real `agy` without prompting: no quota spent
-pnpm release       # publishes the version on Gitea (see docs/releasing.md)
+pnpm release       # publishes the version to the configured release server (see docs/releasing.md)
 ```
 
 The toolchain is [Vite+](https://viteplus.dev): formatting (Oxfmt), linting with type-aware rules (Oxlint), the type

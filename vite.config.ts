@@ -186,7 +186,7 @@ export default defineConfig({
   },
   test: {
     coverage: {
-      include: ['src/**/*.ts', 'scripts/release-lib.ts'],
+      include: ['src/**/*.ts', 'scripts/release/metadata/metadata.ts'],
       exclude: [
         '**/node_modules/**',
         '**/build/**',
@@ -208,7 +208,7 @@ export default defineConfig({
     },
     environment: 'node',
     globals: true,
-    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+    include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'tests/**/*.test.ts'],
     testTimeout: 30_000,
   },
   staged: {

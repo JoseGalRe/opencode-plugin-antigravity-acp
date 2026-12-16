@@ -1,7 +1,7 @@
 /**
- * The part of a Gitea release this script uses, as the Gitea API returns it.
+ * The fields the release script reads from the repository API.
  */
-export type GiteaRelease = {
+export type Release = {
   /**
    * The release's numeric ID, used in the API paths that edit it and its assets.
    */
@@ -13,13 +13,13 @@ export type GiteaRelease = {
   /**
    * The files attached to the release.
    */
-  readonly assets: readonly GiteaReleaseAsset[];
+  readonly assets: readonly ReleaseAsset[];
 };
 
 /**
- * A file attached to a Gitea release.
+ * A file attached to a release.
  */
-export type GiteaReleaseAsset = {
+export type ReleaseAsset = {
   /**
    * The asset's numeric ID, used to delete it before uploading a new build.
    */

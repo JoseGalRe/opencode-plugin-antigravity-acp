@@ -45,8 +45,8 @@
     "format:fix": "vp format",
     "cspell:check": "cspell lint",
     "ready": "vp check && vp test --coverage",
-    "smoke": "node scripts/smoke-agy.ts --session",
-    "release": "node scripts/release.ts"
+    "smoke": "node scripts/agy/smoke/smoke.ts --session",
+    "release": "node scripts/release/publish/publish.ts"
   },
   "devDependencies": {
     "@agentclientprotocol/sdk": "2.15.0",
