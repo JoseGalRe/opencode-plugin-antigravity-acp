@@ -1,5 +1,16 @@
 # opencode-plugin-antigravity-acp
 
+## 0.16.1
+
+### Patch Changes
+
+- When `agy` reports variants per model (`agy` 1.6.0 and later), OpenCode now offers only the thinking levels each model
+  actually supports (for example `low`–`high` on Carbon, `low`–`xhigh` on Neon and Hydrogen, and no level selector on
+  Orchestrator). Older saved catalogs with global levels refresh automatically on upgrade while keeping learned context
+  windows, and stale or unsupported levels are skipped against the live selector instead of rejecting the turn.
+- The tools bridge now lists OpenCode tools in deterministic name order across reconnections and drops unsafe MCP tool
+  names (empty names, `.` and `..`, path separators, and control characters).
+
 ## 0.16.0
 
 ### Minor Changes
