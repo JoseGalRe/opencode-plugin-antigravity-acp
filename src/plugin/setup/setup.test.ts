@@ -431,10 +431,9 @@ describe('setup', () => {
 
     expect(harness.storage.get('catalog')).toMatchObject({
       models: [
-        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon', thoughtLevels: ['low', 'high', 'xhigh'] },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', thoughtLevels: ['low', 'high'] },
       ],
-      thoughtLevels: ['low', 'high'],
     });
 
     // sdk and language hooks return the same cached LanguageModel instance.
@@ -477,7 +476,7 @@ describe('setup', () => {
       kind: 'primary',
       sessionID: 'ses_1',
       headers: {},
-      model: { variant: 'high' },
+      model: { id: 'gemini-4-neon', variant: 'high' },
     } as unknown as SessionHooks['model.request'];
 
     await harness.sessionHooks['model.request']?.(primaryEvent);
@@ -487,7 +486,7 @@ describe('setup', () => {
       kind: 'title',
       sessionID: 'ses_1',
       headers: {},
-      model: { variant: 'default' },
+      model: { id: 'gemini-4-neon', variant: 'default' },
     } as unknown as SessionHooks['model.request'];
 
     await harness.sessionHooks['model.request']?.(titleRequestEvent);
@@ -938,6 +937,84 @@ describe('setup', () => {
     expect(textOf(turn ? await collect(turn.stream) : [])).toBe(`append: ${expected}`);
   });
 
+  it('passes only a variant supported by the selected model, including after a restart', async () => {
+    const initial = createHarness();
+
+    cleanups.push(await setup(initial.context));
+
+    const restored = createHarness({ initialStorage: { catalog: initial.storage.get('catalog') } });
+
+    cleanups.push(await setup(restored.context));
+    expect(restored.reloads).toBe(0);
+
+    for (const harness of [initial, restored]) {
+      for (const id of ['gemini-4-neon', 'gemini-3.8-flash']) {
+        const event = {
+          kind: 'primary',
+          sessionID: 'ses_variant',
+          headers: {},
+          model: { id, variant: 'xhigh' },
+        } as unknown as SessionHooks['model.request'];
+
+        await harness.sessionHooks['model.request']?.(event);
+        expect(event.headers[VARIANT_HEADER]).toBe(id === 'gemini-4-neon' ? 'xhigh' : undefined);
+      }
+    }
+  });
+
+  it('checks a cached variant against the live selector on the first resumed turn', async () => {
+    const harness = createHarness({
+      initialStorage: {
+        catalog: {
+          models: [{ id: 'gemini-3.8-flash', name: 'Flash', thoughtLevels: ['low', 'high', 'xhigh'] }],
+        },
+        sessions: { ses_stale: 'fake-session-previous' },
+      },
+    });
+
+    cleanups.push(await setup(harness.context));
+
+    const event = {
+      kind: 'primary',
+      sessionID: 'ses_stale',
+      headers: {},
+      model: { id: 'gemini-3.8-flash', variant: 'xhigh' },
+    } as unknown as SessionHooks['model.request'];
+
+    await harness.sessionHooks['model.request']?.(event);
+    expect(event.headers[VARIANT_HEADER]).toBe('xhigh');
+
+    const input = { model: { id: 'gemini-3.8-flash' } } as AISDKHooks['language'];
+
+    harness.aisdkHooks.language?.(input);
+
+    const turn = await input.language?.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+      headers: event.headers,
+    });
+
+    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('"thought_level":"low"');
+    expect(harness.storage.get('sessions')).toEqual({ ses_stale: 'fake-session-previous' });
+  });
+
+  it('refreshes global levels on upgrade and keeps learned context windows by model ID', async () => {
+    const harness = createHarness({
+      initialStorage: {
+        catalog: {
+          models: [{ id: 'gemini-3.8-flash', name: 'Flash', contextWindow: 2_097_152 }],
+          thoughtLevels: ['low', 'high', 'xhigh'],
+        },
+      },
+    });
+
+    cleanups.push(await setup(harness.context));
+
+    expect(harness.reloads).toBe(1);
+    expect(harness.storage.get('catalog')).toMatchObject({
+      models: [{ id: 'gemini-4-neon' }, { id: 'gemini-3.8-flash', contextWindow: 2_097_152, thoughtLevels: ['low', 'high'] }],
+    });
+  });
+
   it('registers and runs only Gemini models by default, and every model agy offers with models set to all', async () => {
     const gemini = createHarness();
 
@@ -1093,34 +1170,40 @@ describe('setup', () => {
     expect(harness.storage.get('sessions')).toEqual({ ses_kept: cut });
   });
 
-  it('cuts the agy conversation after the last turn a fork kept, and starts anew when the cut splits a turn', async () => {
+  it.each([false, true])('uses the recorded step for forks and rewind (pre-turn configuration: %s)', async (configure) => {
     const harness = createHarness();
 
     cleanups.push(await setup(harness.context));
 
-    async function partsOf(sessionID: string, text: string): Promise<StreamPart[]> {
-      const turn = await languageModelOf(harness)?.doStream({
+    async function partsOf(sessionID: string, text: string, id = 'gemini-4-neon', variant?: string): Promise<StreamPart[]> {
+      const input = { model: { id } } as AISDKHooks['language'];
+
+      harness.aisdkHooks.language?.(input);
+
+      const turn = await input.language?.doStream({
         prompt: [{ role: 'user', content: [{ type: 'text', text }] }],
-        headers: { [SESSION_HEADER]: sessionID },
+        headers: { [SESSION_HEADER]: sessionID, ...(variant ? { [VARIANT_HEADER]: variant } : {}) },
       });
 
       return turn ? await collect(turn.stream) : [];
     }
 
-    const first = finishOf(await partsOf('ses_parent', 'hello'));
-    const second = finishOf(await partsOf('ses_parent', 'again'));
+    const first = finishOf(await partsOf('ses_parent', 'hello', configure ? 'gemini-3.8-flash' : 'gemini-4-neon', 'high'));
+    const second = finishOf(await partsOf('ses_parent', 'again', 'gemini-4-neon', configure ? 'low' : 'high'));
     const parentAgyId = (harness.storage.get('sessions') as Record<string, string>)['ses_parent'];
+    const firstId = configure ? 'step-3' : 'step-1';
+    const secondId = configure ? 'step-7' : 'step-3';
 
     // What OpenCode keeps as each assistant message's `native`.
-    expect(first).toEqual({ antigravity: { sessionId: parentAgyId, messageId: 'step-1' } });
-    expect(second).toEqual({ antigravity: { sessionId: parentAgyId, messageId: 'step-3' } });
+    expect(first).toEqual({ antigravity: { sessionId: parentAgyId, messageId: firstId } });
+    expect(second).toEqual({ antigravity: { sessionId: parentAgyId, messageId: secondId } });
 
     harness.setSessionMessages([
       { id: 'u1', type: 'user', text: 'hello' },
-      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-1' } },
+      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: firstId } },
       { id: 'u2', type: 'user', text: 'again' },
       { id: 'a2a', type: 'assistant' },
-      { id: 'a2', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-3' } },
+      { id: 'a2', type: 'assistant', native: { sessionId: parentAgyId, messageId: secondId } },
     ]);
 
     harness.emitEvent({
@@ -1135,19 +1218,19 @@ describe('setup', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(textOf(await partsOf('ses_first', 'show-fork'))).toBe(`forked from: ${parentAgyId} at step-1`);
+    expect(textOf(await partsOf('ses_first', 'show-fork'))).toBe(`forked from: ${parentAgyId} at ${firstId}`);
     expect(textOf(await partsOf('ses_split', 'show-fork'))).toBe('forked from: none');
 
     harness.setSessionMessages([
       { id: 'u1', type: 'user', text: 'hello' },
-      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: 'step-1' } },
+      { id: 'a1', type: 'assistant', native: { sessionId: parentAgyId, messageId: firstId } },
       { id: 'replacement', type: 'user', text: 'show-fork' },
     ]);
 
     const committed = { type: 'session.revert.committed', data: { sessionID: 'ses_parent', to: 'u2' } } as const;
 
     harness.emitEvent(committed);
-    expect(textOf(await partsOf('ses_parent', 'show-fork'))).toBe(`forked from: ${parentAgyId} at step-1`);
+    expect(textOf(await partsOf('ses_parent', 'show-fork'))).toBe(`forked from: ${parentAgyId} at ${firstId}`);
 
     harness.setSessionMessages([]);
     harness.emitEvent(committed);
@@ -1228,8 +1311,7 @@ describe('setup', () => {
       options: { models: 'all' },
       initialStorage: {
         catalog: {
-          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }],
-          thoughtLevels: ['low', 'high'],
+          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', thoughtLevels: ['low', 'high'] }],
           scope: 'gemini',
         },
       },
@@ -1240,7 +1322,7 @@ describe('setup', () => {
     expect(harness.reloads).toBe(1);
 
     expect(harness.storage.get('catalog')).toMatchObject({
-      models: expect.arrayContaining([{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5' }]),
+      models: expect.arrayContaining([{ id: 'claude-opus-5-5', name: 'Claude Opus 5.5', thoughtLevels: ['low', 'high'] }]),
       scope: 'all',
     });
   });
@@ -1306,7 +1388,7 @@ describe('setup', () => {
     });
     const text = textOf(turn ? await collect(turn.stream) : []);
 
-    expect(text).toBe('tools: mcp_opencode_skill: Load a skill || mcp_opencode_execute: Run code.');
+    expect(text).toBe('tools: mcp_opencode_execute: Run code. || mcp_opencode_skill: Load a skill');
     expect(text).not.toContain('review_submit');
     expect(text).not.toContain('example_ns');
   });
@@ -1331,8 +1413,7 @@ describe('setup', () => {
     const harness = createHarness({
       initialStorage: {
         catalog: {
-          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', contextWindow: 1_048_576 }],
-          thoughtLevels: ['low', 'high'],
+          models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon', contextWindow: 1_048_576, thoughtLevels: ['low', 'high'] }],
         },
         sessions: { ses_saved: 'fake-session-99999-1' },
       },

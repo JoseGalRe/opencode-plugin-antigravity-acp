@@ -10,6 +10,20 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Protocol, sessions and models
 
+- Checked 2026-12-17 with `agy acp` 1.6.0 and `@agentclientprotocol/sdk` 2.15.0. `session/new` and
+  `session/resume` (resuming the open session after switching to Carbon) both returned 19 entries in
+  `models.availableModels`. The stable ACP v1 types omit `models`; the SDK preserved it. The `model` selector
+  lists base IDs. Matching each base ID plus `-<level>` against `availableModels[].modelId` agreed with
+  `session/set_config_option` for all five Gemini models on this account. Neon and Hydrogen offered `low`,
+  `medium`, `high`, `xhigh`; Carbon omitted `xhigh` and rejected it with `-32602`. Both Orchestrators had
+  bare model IDs and no `thought_level` selector. A session's `thought_level` options describe only its
+  selected model. `pnpm smoke` reports the derived levels alongside the raw selectors.
+- In the same check `initialize` advertised ACP v1, `fork`, `systemPrompt.append`, `autoReview` and `turnUsage`,
+  with no session `title` or account `quota` capability. `agy usage --json` returned two groups and four buckets,
+  all read by the plugin. With the updated runtime, configuring Carbon with a stale `xhigh` or Orchestrator with
+  `high` completed without a rejection; switching back to Neon accepted `xhigh` and `high`. No model prompt was
+  sent. The tests for forks after pre-turn configuration changes use
+  the local fixture; they check that the plugin uses the reported `messageId` even when step numbers shift.
 - Checked 2026-12-16 with `agy acp` 1.5.32: `session/set_config_option` returned the selected model and
   `thought_level` together. Neon and Hydrogen both kept `high` in this check. A change to `low` on a model switch
   is a regression test scenario, not an observed default for those two models.

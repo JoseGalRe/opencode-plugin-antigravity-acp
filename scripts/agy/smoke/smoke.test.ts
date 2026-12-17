@@ -89,6 +89,7 @@ describe('smoke', () => {
 
     expect(report).toEqual({
       sessionId: 'probe',
+      models: [{ id: 'local', name: 'Local', thoughtLevels: [] }],
       modes: ['build'],
       configOptions: [
         { id: 'auto', name: 'Auto', current: false },

@@ -2,7 +2,7 @@ import { toModelId, toProviderId, toVariantId } from '../ids/ids.ts';
 
 import { MODEL_OPTION_ID, PROVIDER_ID, THOUGHT_LEVEL_OPTION_ID } from './models.types.ts';
 
-import type { AgyCatalog, AgyModel, ModelScope } from './models.types.ts';
+import type { AgyCatalog, AgyModel, CatalogSource, ModelScope, RestoredCatalog } from './models.types.ts';
 import type { SessionConfigOption, SessionConfigSelectOption } from '@agentclientprotocol/sdk';
 import type { Model } from '@opencode/plugin';
 
@@ -19,19 +19,54 @@ const CONTEXT_WINDOW = 1_048_576;
 const OUTPUT_LIMIT = 65_536;
 
 /**
+ * A session opened on a model without a level selector can still list other models with these effort suffixes.
+ * Match complete IDs: `gemini-pro-orchestrator-neon` is itself a model.
+ */
+const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/**
  * Reads the models and thinking levels from the config options of a `session/new` response, every model `agy` offers;
  * `limitCatalog` applies the `models` option.
  *
- * @param configOptions The `configOptions` of `session/new`, `session/load` or `session/resume`.
+ * @param session The ACP response, including `models.availableModels` when available. Without it, use the
+ * session's thinking levels as on older servers.
  *
  * @returns The catalog; empty lists when an option is missing.
  */
-export function readCatalog(configOptions: readonly SessionConfigOption[] | null | undefined): AgyCatalog {
-  const models = selectValues(configOptions, MODEL_OPTION_ID).map((option) => ({ id: option.value, name: option.name }));
+export function readCatalog(session: CatalogSource): AgyCatalog {
+  const { configOptions } = session;
 
-  const thoughtLevels = selectValues(configOptions, THOUGHT_LEVEL_OPTION_ID).map((option) => option.value);
+  const ids = availableModelIds(session.models);
+  const levels = selectValues(configOptions, THOUGHT_LEVEL_OPTION_ID).map((option) => option.value);
+  const candidates = [...new Set([...EFFORT_ORDER, ...levels])];
 
-  return { models, thoughtLevels };
+  const models = selectValues(configOptions, MODEL_OPTION_ID).map(({ value: id, name }) => {
+    const matched = candidates.filter((level) => ids.has(`${id}-${level}`));
+    const thoughtLevels = matched.length > 0 || ids.has(id) ? matched : levels;
+
+    return { id, name, thoughtLevels };
+  });
+
+  return { models };
+}
+
+/**
+ * The stable ACP v1 types omit `models`, but the SDK preserves it on the wire (agy 1.6.0).
+ */
+function availableModelIds(models: unknown): Set<string> {
+  const ids = new Set<string>();
+
+  if (models && typeof models === 'object' && 'availableModels' in models && Array.isArray(models.availableModels)) {
+    const entries: readonly unknown[] = models.availableModels;
+
+    for (const entry of entries) {
+      if (entry && typeof entry === 'object' && 'modelId' in entry && typeof entry.modelId === 'string') {
+        ids.add(entry.modelId);
+      }
+    }
+  }
+
+  return ids;
 }
 
 /**
@@ -45,7 +80,7 @@ export function readCatalog(configOptions: readonly SessionConfigOption[] | null
 export function limitCatalog(catalog: AgyCatalog, scope: ModelScope): AgyCatalog {
   const models = catalog.models.filter((model) => allowsModel(scope, model.id));
 
-  return models.length === catalog.models.length ? catalog : { models, thoughtLevels: catalog.thoughtLevels };
+  return models.length === catalog.models.length ? catalog : { models };
 }
 
 /**
@@ -70,8 +105,8 @@ export function allowsModel(scope: ModelScope, id: string): boolean {
  *
  * @returns The catalog, or `undefined` when nothing usable was stored.
  */
-export function parseCatalog(value: unknown, scope: ModelScope): AgyCatalog | undefined {
-  if (value === null || typeof value !== 'object' || !('models' in value) || !('thoughtLevels' in value)) {
+export function parseCatalog(value: unknown, scope: ModelScope): RestoredCatalog | undefined {
+  if (value === null || typeof value !== 'object' || !('models' in value)) {
     return undefined;
   }
 
@@ -79,20 +114,28 @@ export function parseCatalog(value: unknown, scope: ModelScope): AgyCatalog | un
     return undefined;
   }
 
-  const { models, thoughtLevels } = value;
+  const { models } = value;
 
-  if (!Array.isArray(models) || !Array.isArray(thoughtLevels)) {
+  if (!Array.isArray(models)) {
     return undefined;
   }
 
-  const parsed = models
+  const legacy = 'thoughtLevels' in value && Array.isArray(value.thoughtLevels);
+  const entries: readonly unknown[] = models;
+
+  const parsed = entries
+    .map((entry) => (legacy && entry && typeof entry === 'object' ? { ...entry, thoughtLevels: [] } : entry))
     .filter(isAgyModel)
     .filter((model) => allowsModel(scope, model.id))
-    .map(({ id, name, contextWindow }) => (isTokenCount(contextWindow) ? { id, name, contextWindow } : { id, name }));
+    .map(({ id, name, thoughtLevels, contextWindow }) =>
+      isTokenCount(contextWindow) ? { id, name, thoughtLevels, contextWindow } : { id, name, thoughtLevels },
+    );
 
-  return parsed.length > 0
-    ? { models: parsed, thoughtLevels: thoughtLevels.filter((level) => typeof level === 'string') }
-    : undefined;
+  if (parsed.length === 0) {
+    return undefined;
+  }
+
+  return legacy ? { models: parsed, refresh: true } : { models: parsed };
 }
 
 /**
@@ -113,7 +156,6 @@ export function keepContextWindows(next: AgyCatalog, previous: AgyCatalog | unde
 
       return contextWindow === undefined ? model : { ...model, contextWindow };
     }),
-    thoughtLevels: next.thoughtLevels,
   };
 }
 
@@ -135,7 +177,6 @@ export function withContextWindow(catalog: AgyCatalog, modelId: string, contextW
 
   return {
     models: catalog.models.map((known) => (known === model ? { ...known, contextWindow } : known)),
-    thoughtLevels: catalog.thoughtLevels,
   };
 }
 
@@ -154,11 +195,10 @@ export function isGeminiModel(id: string): boolean {
  * Describes one `agy` model to OpenCode, with a variant per thinking level.
  *
  * @param model The model from the catalog.
- * @param thoughtLevels The catalog's thinking levels.
  *
  * @returns The model definition for `ctx.provider.transform`.
  */
-export function toModelInfo(model: AgyModel, thoughtLevels: readonly string[]): Model.Info {
+export function toModelInfo(model: AgyModel): Model.Info {
   return {
     id: toModelId(model.id),
     modelID: toModelId(model.id),
@@ -172,7 +212,7 @@ export function toModelInfo(model: AgyModel, thoughtLevels: readonly string[]): 
       input: ['text', 'image', 'pdf', 'audio', 'video'],
       output: ['text'],
     },
-    variants: thoughtLevels.map((level) => ({ id: toVariantId(level) })),
+    variants: model.thoughtLevels.map((level) => ({ id: toVariantId(level) })),
     time: {
       released: 0,
     },
@@ -197,11 +237,22 @@ function isAgyModel(value: unknown): value is AgyModel {
     'id' in value &&
     'name' in value &&
     typeof value.id === 'string' &&
-    typeof value.name === 'string'
+    typeof value.name === 'string' &&
+    'thoughtLevels' in value &&
+    Array.isArray(value.thoughtLevels) &&
+    value.thoughtLevels.every((level) => typeof level === 'string')
   );
 }
 
-function selectValues(
+/**
+ * Reads an ACP selector, flattening grouped options for catalog discovery and live variant checks.
+ *
+ * @param configOptions The session's current configuration, if supplied.
+ * @param id The selector ID.
+ *
+ * @returns All offered choices, or an empty list if there is no such selector.
+ */
+export function selectValues(
   configOptions: readonly SessionConfigOption[] | null | undefined,
   id: string,
 ): readonly SessionConfigSelectOption[] {

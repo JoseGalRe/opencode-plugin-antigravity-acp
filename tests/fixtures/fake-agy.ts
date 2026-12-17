@@ -9,7 +9,7 @@
 // `promptCapabilities.audio`, `sessionCapabilities.fork` and `_meta.antigravity.systemPrompt.append` (none of them
 // with `FAKE_AGY_NO_APPEND=1`); `session/fork` copies a session's options and appends, and a prompt containing
 // `show-fork` answers with the session it was forked from (`forked from: none`). Like agy 1.5.28, message chunks carry
-// `messageId` `step-<n>` (a session's turns answer as `step-1`, `step-3`, …). A prompt containing `drop-session` makes
+// `messageId` `step-<n>` (`step-1`, `step-3`, … plus one step per configuration change). A prompt containing `drop-session` makes
 // it let go of the session and its options (`lose-session`: for good), answering -32002 until resumed, like agy 1.5.29.
 // `session/fork` with
 // `_meta.jetbrains.air.fork.messageId` cuts the copy after that step (`forked from: <id> at step-1`), rejecting an
@@ -358,13 +358,16 @@ process.on('exit', () => {
 
 process.stderr.write(`fake-agy started with: ${process.argv.slice(2).join(' ')}\n`);
 
-function configOptions() {
+function configOptions(sessionId: string) {
+  const selected = options.get(sessionId);
+  const model = selected?.get('model') ?? 'gemini-4-neon';
+
   return [
     {
       id: 'model',
       name: 'Model',
       type: 'select' as const,
-      currentValue: 'gemini-4-neon',
+      currentValue: model,
       options: [
         { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
         { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
@@ -376,13 +379,38 @@ function configOptions() {
       id: 'thought_level',
       name: 'Thinking Level',
       type: 'select' as const,
-      currentValue: 'high',
+      currentValue: selected?.get('thought_level') ?? 'high',
       options: [
         { value: 'low', name: 'Low' },
         { value: 'high', name: 'High' },
+        ...(model === 'gemini-4-neon' ? [{ value: 'xhigh', name: 'Extra high' }] : []),
       ],
     },
+  ].filter((option) => option.id !== 'thought_level' || model !== 'gpt-oss-120b-medium');
+}
+
+function sessionOptions(sessionId: string) {
+  const config = configOptions(sessionId);
+  const modelIds = [
+    'gemini-4-neon-high',
+    'gemini-4-neon-low',
+    'gemini-4-neon-xhigh',
+    'gemini-3.8-flash-low',
+    'gemini-3.8-flash-high',
+    'claude-opus-5-5-low',
+    'claude-opus-5-5-high',
+    'gpt-oss-120b-medium',
   ];
+
+  const current = config.map((option) => option.currentValue).join('-');
+
+  return {
+    configOptions: config,
+    models: {
+      currentModelId: current,
+      availableModels: modelIds.map((modelId) => ({ modelId, name: modelId })),
+    },
+  };
 }
 
 agent()
@@ -441,7 +469,7 @@ agent()
     return {
       sessionId,
       _meta: { cwd: params.cwd },
-      configOptions: configOptions(),
+      ...sessionOptions(sessionId),
     };
   })
   .onRequest('session/list', ({ params }) => {
@@ -476,7 +504,7 @@ agent()
 
     return {
       _meta: { cwd: params.cwd, resumed: true },
-      configOptions: configOptions(),
+      ...sessionOptions(params.sessionId),
     };
   })
   .onRequest('session/fork', ({ params }) => {
@@ -499,7 +527,7 @@ agent()
 
     return {
       sessionId,
-      configOptions: configOptions(),
+      ...sessionOptions(sessionId),
     };
   })
   .onRequest('session/close', ({ params }) => {
@@ -511,20 +539,29 @@ agent()
     assertOpen(params.sessionId);
 
     if ('value' in params && typeof params.value === 'string') {
+      if (
+        params.configId === 'thought_level' &&
+        !configOptions(params.sessionId).some(
+          (option) => option.id === 'thought_level' && option.options.some(({ value }) => value === params.value),
+        )
+      ) {
+        throw RequestError.invalidParams({}, 'Thinking level is not offered for this model');
+      }
+
+      steps.set(params.sessionId, (steps.get(params.sessionId) ?? -1) + 1);
       options.get(params.sessionId)?.set(params.configId, params.value);
 
       if (params.configId === 'model' && params.value === 'gemini-3.8-flash') {
         options.get(params.sessionId)?.set('thought_level', 'low');
       }
+
+      if (params.configId === 'model' && params.value === 'gpt-oss-120b-medium') {
+        options.get(params.sessionId)?.delete('thought_level');
+      }
     }
 
-    const selected = options.get(params.sessionId);
-
     return {
-      configOptions: configOptions().map((option) => ({
-        ...option,
-        currentValue: selected?.get(option.id) ?? option.currentValue,
-      })),
+      configOptions: configOptions(params.sessionId),
     };
   })
   .onRequest('session/prompt', async ({ params, client }) => {

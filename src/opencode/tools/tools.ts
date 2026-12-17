@@ -25,24 +25,34 @@ const DENIED = 'The user denied this tool call.';
 const DISAMBIGUATED_SERVER_HASH = /^[0-9a-f]{8}_/;
 
 /**
+ * Keep path segments, separators and control characters out of the MCP tool cache (agy 1.6.0).
+ */
+const UNSAFE_TOOL_NAME = /^\.{0,2}$|[/\\\p{Cc}]/u;
+
+/**
  * The OpenCode tools a request offers that `agy` gets through the bridge: function tools, minus the ones `agy` has
  * its own of (`AGY_OWN_TOOLS`) and the ones the `excludeTools` option leaves out.
  *
  * @param tools The request's `tools`, as `doStream` gets them; `undefined` when it offers none.
  * @param excluded The `excludeTools` matcher; omitted, nothing more is left out.
  *
- * @returns The tools for MCP `tools/list`, in the request's order; empty when none is left.
+ * @returns Tools with safe MCP names, sorted by name across reconnections; empty when none is left.
  */
 export function bridgeableTools(tools: readonly OfferedTool[] | undefined, excluded?: ToolMatcher): BridgeTool[] {
   const bridged: BridgeTool[] = [];
 
   for (const tool of tools ?? []) {
-    if (tool.type === 'function' && !AGY_OWN_TOOLS.has(tool.name) && !excluded?.({ id: tool.name })) {
+    if (
+      tool.type === 'function' &&
+      !UNSAFE_TOOL_NAME.test(tool.name) &&
+      !AGY_OWN_TOOLS.has(tool.name) &&
+      !excluded?.({ id: tool.name })
+    ) {
       bridged.push({ name: tool.name, description: tool.description ?? '', inputSchema: { ...tool.inputSchema } });
     }
   }
 
-  return bridged;
+  return bridged.toSorted((a, b) => byText(a.name, b.name));
 }
 
 /**

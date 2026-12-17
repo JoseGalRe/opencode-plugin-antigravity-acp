@@ -358,13 +358,10 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   const saved = parseCatalog(await context.storage.get(CATALOG_KEY).catch(() => undefined), options.models);
 
-  let catalog = saved;
-  let models: readonly Model.Info[] = saved ? toModels(saved) : [];
+  let catalog: AgyCatalog | undefined = saved;
+  let models: readonly Model.Info[] = saved?.models.map(toModelInfo) ?? [];
 
   const compactionReasons = createCompactionReasons();
-
-  // OpenCode sends `default` when no variant is chosen: only `agy`'s own levels are passed on.
-  let thoughtLevels = new Set(saved?.thoughtLevels);
 
   // Catalog changes apply one at a time, so a slower reload or save never overwrites a newer one.
   let applying = Promise.resolve();
@@ -379,15 +376,13 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     }
 
     const write = async () => {
-      models = toModels(next);
-      thoughtLevels = new Set(next.thoughtLevels);
+      models = next.models.map(toModelInfo);
 
       try {
         await context.provider.reload();
 
         const stored: SavedCatalog = {
-          models: next.models.map((model) => ({ ...model })),
-          thoughtLevels: [...next.thoughtLevels],
+          models: next.models.map((model) => ({ ...model, thoughtLevels: [...model.thoughtLevels] })),
           scope: options.models,
         };
 
@@ -437,8 +432,11 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
     event.headers[SESSION_HEADER] = event.sessionID;
 
-    if (event.model.variant && thoughtLevels.has(event.model.variant)) {
-      event.headers[VARIANT_HEADER] = event.model.variant;
+    // OpenCode sends `default` for no selection and can retain a previous model's variant.
+    const { id, variant } = event.model;
+
+    if (variant && catalog?.models.find((model) => model.id === id)?.thoughtLevels.includes(variant)) {
+      event.headers[VARIANT_HEADER] = variant;
     }
   }
 
@@ -775,9 +773,9 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     log('could not register the antigravity usage RPC', error);
   }
 
-  if (!saved) {
-    // Nothing saved: `agy` must start now to list its models. A request made right after start would find no model,
-    // so wait, within reason; the read carries on in the background and registers them when it ends.
+  if (!saved || saved.refresh) {
+    // Discover missing models or replace legacy global levels. Wait within reason; a slow read carries on
+    // in the background and registers the catalog when it ends.
     const discovery = runtime
       .catalog()
       .then((read) => apply(keepContextWindows(limitCatalog(read, options.models), catalog)))
@@ -801,10 +799,6 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 function retryCallback(event: SessionHooks['retry']): void {
   // A retry would send the turn to agy again: one the user did not ask for, after agy may have run tools already.
   event.decision = { retry: false };
-}
-
-function toModels(catalog: AgyCatalog): readonly Model.Info[] {
-  return catalog.models.map((model) => toModelInfo(model, catalog.thoughtLevels));
 }
 
 function delay(milliseconds: number): Promise<void> {

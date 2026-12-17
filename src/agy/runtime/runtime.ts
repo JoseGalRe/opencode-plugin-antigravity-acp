@@ -2,7 +2,8 @@ import { agyErrorKind, connectAgyClient } from '../../acp/client/client.ts';
 import { createToolBridge } from '../../mcp/bridge/bridge.ts';
 import { elicitationAnswer, questionFormOf } from '../../opencode/elicitation/elicitation.ts';
 import { QUESTION_TOOL } from '../../opencode/elicitation/elicitation.types.ts';
-import { readCatalog } from '../../opencode/models/models.ts';
+import { readCatalog, selectValues } from '../../opencode/models/models.ts';
+import { THOUGHT_LEVEL_OPTION_ID } from '../../opencode/models/models.types.ts';
 import { withCodemodeCatalog } from '../../opencode/tools/tools.ts';
 import { CATALOG_LIMIT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
 import { createTurnRunner } from '../../opencode/turn-runner/turn-runner.ts';
@@ -10,7 +11,7 @@ import { spawnAgy } from '../process/process.ts';
 
 import type { AgyClient } from '../../acp/client/client.types.ts';
 import type { BridgeTool, CallToolResult } from '../../mcp/bridge/bridge.types.ts';
-import type { AgyCatalog } from '../../opencode/models/models.types.ts';
+import type { AgyCatalog, CatalogSource } from '../../opencode/models/models.types.ts';
 import type { RegistryTool, ToolRegistry } from '../../opencode/tools/tools.types.ts';
 import type {
   AgyConnection,
@@ -342,8 +343,8 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     agy.kill();
   }
 
-  function announce(configOptions: readonly SessionConfigOption[] | null | undefined): AgyCatalog {
-    const read = readCatalog(configOptions);
+  function announce(response: CatalogSource): AgyCatalog {
+    const read = readCatalog(response);
 
     if (read.models.length > 0) {
       for (const listener of catalogListeners) {
@@ -447,8 +448,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
     configOptions: readonly SessionConfigOption[] | null | undefined,
     reopen: () => Promise<readonly SessionConfigOption[] | null | undefined>,
   ) {
-    const values = selectedValues(configOptions);
-
+    let current = selectors(configOptions);
     let reading: Promise<SessionUsage | undefined> | undefined;
 
     async function readSessionUsage(signal: AbortSignal): Promise<SessionUsage | undefined> {
@@ -475,6 +475,24 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       }
     }
 
+    async function select(configId: string, value: string): Promise<void> {
+      const option = current.find((candidate) => candidate.id === configId);
+
+      if (option?.currentValue === value) {
+        return;
+      }
+
+      // A header or restored level can predate the live selector. Keep the model's level if it no longer fits.
+      if (configId === THOUGHT_LEVEL_OPTION_ID && !selectValues(current, configId).some((item) => item.value === value)) {
+        return;
+      }
+
+      const result = await client.setConfigOption({ sessionId: id, configId, value });
+
+      // ACP returns the full configuration. A model switch can remove the level selector altogether.
+      current = selectors(result.configOptions);
+    }
+
     // `agy` answered that it does not have the session open (`-32002`, before doing anything): resume it, set the
     // options the session had again, and send the request once more. Any other failure, or a second one, is the
     // caller's.
@@ -488,16 +506,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
         options.log('agy no longer had the session open; resuming it', id);
 
-        const resumed = selectedValues(await reopen());
+        const previous = current;
 
-        for (const [configId, value] of values) {
-          if (resumed.get(configId) !== value) {
-            const result = await client.setConfigOption({ sessionId: id, configId, value });
+        current = selectors(await reopen());
 
-            for (const [key, selected] of selectedValues(result.configOptions)) {
-              resumed.set(key, selected);
-            }
-          }
+        for (const option of previous) {
+          await select(option.id, option.currentValue);
         }
 
         return request();
@@ -531,18 +545,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         busy(sessionID, async () => {
           await reading;
 
-          if (values.get(configId) === value) {
-            return;
-          }
-
-          const result = await recovering(() => client.setConfigOption({ sessionId: id, configId, value }));
-
-          values.set(configId, value);
-
-          // A model change can also select a different reasoning level.
-          for (const [key, selected] of selectedValues(result.configOptions)) {
-            values.set(key, selected);
-          }
+          await recovering(() => select(configId, value));
         }),
       prompt: (prompt, onUpdate, signal) =>
         busy(sessionID, async () => {
@@ -601,7 +604,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
       const startNew = async (): Promise<OpenedAcpSession> => {
         const opened = await client.newSession({ cwd, ...created });
 
-        return { id: opened.sessionId, configOptions: opened.configOptions };
+        return { id: opened.sessionId, response: opened };
       };
 
       let started: OpenedAcpSession;
@@ -610,7 +613,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         try {
           const resumed = await client.resumeSession({ sessionId: savedId, cwd, mcpServers });
 
-          started = { id: savedId, configOptions: resumed.configOptions };
+          started = { id: savedId, response: resumed };
         } catch (error: unknown) {
           options.log('could not resume agy session; starting a new one', error);
 
@@ -627,7 +630,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         try {
           const forked = await client.forkSession({ sessionId: forkFrom.sessionId, cwd, mcpServers, ...cut });
 
-          started = { id: forked.sessionId, configOptions: forked.configOptions };
+          started = { id: forked.sessionId, response: forked };
         } catch (error: unknown) {
           options.log('could not fork agy session; starting a new one', error);
 
@@ -637,7 +640,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         started = await startNew();
       }
 
-      const { id, configOptions } = started;
+      const { id, response } = started;
 
       if (isCurrent()) {
         knownSessions.set(sessionID, id);
@@ -648,12 +651,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
         }
       }
 
-      announce(configOptions);
+      announce(response);
 
       // The same `session/resume` an open with a saved ID sends: no appended system prompt, which the session keeps.
       const reopen = async () => (await client.resumeSession({ sessionId: id, cwd, mcpServers })).configOptions;
 
-      return bind(client, sessionID, id, cwd, configOptions, reopen);
+      return bind(client, sessionID, id, cwd, response.configOptions, reopen);
     });
   }
 
@@ -665,7 +668,7 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
 
       await client.closeSession({ sessionId: created.sessionId });
 
-      return announce(created.configOptions);
+      return announce(created);
     });
   }
 
@@ -794,18 +797,10 @@ export function parseSessionUsage(report: string): SessionUsage | undefined {
 }
 
 /**
- * The current value of each select config option a session answered with (model, thinking level, mode), by option ID.
+ * Keep the choices and the current value together for each selector (model, thinking level, mode).
  */
-function selectedValues(configOptions: readonly SessionConfigOption[] | null | undefined): Map<string, string> {
-  const values = new Map<string, string>();
-
-  for (const option of configOptions ?? []) {
-    if (option.type === 'select') {
-      values.set(option.id, option.currentValue);
-    }
-  }
-
-  return values;
+function selectors(configOptions: readonly SessionConfigOption[] | null | undefined) {
+  return (configOptions ?? []).filter((option) => option.type === 'select');
 }
 
 /**

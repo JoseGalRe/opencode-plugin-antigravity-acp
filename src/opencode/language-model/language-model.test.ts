@@ -109,12 +109,11 @@ describe('createAgyRuntime', () => {
   it('reads every model agy offers and the thinking levels; the plugin limits them', async () => {
     await expect(startRuntime().catalog()).resolves.toEqual({
       models: [
-        { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
-        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5' },
-        { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
+        { id: 'gemini-4-neon', name: 'Gemini 4 Neon', thoughtLevels: ['low', 'high', 'xhigh'] },
+        { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', thoughtLevels: ['low', 'high'] },
+        { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', thoughtLevels: ['low', 'high'] },
+        { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)', thoughtLevels: [] },
       ],
-      thoughtLevels: ['low', 'high'],
     });
   });
 
@@ -440,7 +439,7 @@ describe('createLanguageModel', () => {
 
     const failingRuntime: AgyRuntime = {
       embedsMedia: () => Promise.resolve(false),
-      catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
+      catalog: () => Promise.resolve({ models: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},
       existing: () => undefined,
@@ -464,7 +463,7 @@ describe('createLanguageModel', () => {
 
     const cancellingRuntime: AgyRuntime = {
       embedsMedia: () => Promise.resolve(false),
-      catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
+      catalog: () => Promise.resolve({ models: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},
       existing: () => undefined,
@@ -721,7 +720,7 @@ describe('the tools bridge', () => {
   it('rejects the model call when the session cannot be configured, with the tools bridge on or off', async () => {
     const failing: AgyRuntime = {
       embedsMedia: () => Promise.resolve(false),
-      catalog: () => Promise.resolve({ models: [], thoughtLevels: [] }),
+      catalog: () => Promise.resolve({ models: [] }),
       watchCatalog: () => () => {},
       watchTitles: () => () => {},
       existing: () => undefined,
@@ -958,7 +957,7 @@ describe("what agy is told about OpenCode's tools", () => {
     const first = await listed(agy, 'ses_registry_1', { toolRegistry });
 
     expect(first).toBe(
-      `tools: mcp_opencode_skill: Load a skill. Then follow it. || mcp_opencode_execute: Run code that calls tools.\n\n${TOOLS_PROMPT.codemode}\n- example_ns: lookup, store`,
+      `tools: mcp_opencode_execute: Run code that calls tools.\n\n${TOOLS_PROMPT.codemode}\n- example_ns: lookup, store || mcp_opencode_skill: Load a skill. Then follow it.`,
     );
     expect(toolRegistry).toHaveBeenCalledTimes(1);
 

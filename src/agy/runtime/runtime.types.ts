@@ -1,6 +1,6 @@
 import type { AgyClient } from '../../acp/client/client.types.ts';
 import type { BridgeLaunch, BridgeTool } from '../../mcp/bridge/bridge.types.ts';
-import type { AgyCatalog } from '../../opencode/models/models.types.ts';
+import type { AgyCatalog, CatalogSource } from '../../opencode/models/models.types.ts';
 import type { ToolRegistry } from '../../opencode/tools/tools.types.ts';
 import type { TurnRunner, TurnRunnerOptions } from '../../opencode/turn-runner/turn-runner.types.ts';
 import type { AgyProcess, AgyProcessOptions } from '../process/process.types.ts';
@@ -9,7 +9,6 @@ import type {
   PromptResponse,
   RequestPermissionRequest,
   RequestPermissionResponse,
-  SessionConfigOption,
   SessionUpdate,
 } from '@agentclientprotocol/sdk';
 
@@ -116,12 +115,12 @@ export type AgySession = {
   readonly usage?: (signal: AbortSignal) => Promise<SessionUsage | undefined>;
   /**
    * Sets a session config option, such as the model or the thinking level, when it differs from its current value.
-   * Setting the current value again sends nothing.
+   * Setting the current value again or asking for a thinking level the live model lacks sends nothing.
    *
    * @param configId The option ID (`model`, `thought_level`).
    * @param value The value to select (`gemini-4-neon`, `high`).
    *
-   * @returns Resolves once `agy` has applied it.
+   * @returns Resolves after applying or skipping the option.
    *
    * @example
    * ```ts
@@ -205,7 +204,7 @@ export type AgyRuntime = {
    *
    * @example
    * ```ts
-   * const { models, thoughtLevels } = await runtime.catalog();
+   * const { models } = await runtime.catalog();
    * ```
    */
   readonly catalog: () => Promise<AgyCatalog>;
@@ -377,9 +376,9 @@ export type OpenedAcpSession = {
    */
   readonly id: string;
   /**
-   * The config options `agy` answered with (model, thinking level, mode); `null` or `undefined` when it sent none.
+   * The session reply, including the optional per-model variant list.
    */
-  readonly configOptions: readonly SessionConfigOption[] | null | undefined;
+  readonly response: CatalogSource;
 };
 
 /**

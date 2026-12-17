@@ -44,7 +44,16 @@ describe('bridgeableTools', () => {
       'execute',
     ].map((name) => tool(name, `${name} tool`));
 
-    expect(bridgeableTools(offered).map((bridged) => bridged.name)).toEqual(['question', 'skill', 'subagent', 'execute']);
+    expect(bridgeableTools(offered).map((bridged) => bridged.name)).toEqual(['execute', 'question', 'skill', 'subagent']);
+  });
+
+  it('keeps safe names in a stable order across reconnects and drops unsafe MCP names', () => {
+    const offered = ['', '.', '..', 'a/b', 'a\\b', 'a\nb', 'a\u0000b', 'a\u007fb', 'z.tool', 'A-tool', 'a_tool'].map((name) =>
+      tool(name),
+    );
+
+    expect(bridgeableTools(offered).map(({ name }) => name)).toEqual(['A-tool', 'a_tool', 'z.tool']);
+    expect(bridgeableTools(offered.toReversed())).toEqual(bridgeableTools(offered));
   });
 
   it('keeps the description and schema, and skips provider tools', () => {

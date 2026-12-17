@@ -25,7 +25,10 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
 
 ## A call, step by step
 
-1. `tools/list` returns the session's bridgeable tools; every request records them again (also when empty), and a
+1. `tools/list` returns the session's bridgeable tools in deterministic name order. Before recording them, the
+   plugin drops empty names, `.` and `..`, and names containing `/`, `\` or control characters. This keeps unsafe
+   names out of both the MCP cache and the set used to recognize bridge permissions. Every request records the
+   tools again (also when empty), and a
    call for a tool the session's latest request does not offer is refused with an MCP error result. `agy` reads the
    list once, at server start (`listChanged` is `false`), so a session opened by a request with nothing to bridge
    never gets the bridge in that `agy` process. Each tool carries `_meta["antigravity/alwaysLoad"]: true`
@@ -36,6 +39,9 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    with `<tool>` bridged for that session, is allowed at once, and its `tool_call` updates are not streamed: OpenCode
    applies its own rules and shows the call when it runs the tool. Any other name (`mcp_opencode_db_query` from a server
    `opencode_db`) goes through OpenCode's rules and is streamed.
+   The AI SDK function tools OpenCode 2.5.1 passes to `doStream` carry no guaranteed read-only annotation.
+   The bridge leaves `readOnlyHint` unset, including for `execute`, which can dispatch writes. `agy` 1.6.0's
+   Auto mode can use that hint to approve a call, so a tool name or description alone cannot supply it.
 3. A `tools/call` **parks** the turn: the model call gets a plain `tool-call` and, after a 300 ms settle window
    (`PARK_SETTLE`, for calls made together) and once `agy`'s own tool calls of the step have their results,
    `finish` with `tool-calls`. OpenCode can start the tool as soon as it sees `tool-call`; it cannot return the result

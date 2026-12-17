@@ -48,6 +48,17 @@ async function answerOf(session: AgySession, text: string): Promise<string> {
 }
 
 describe('createAgyRuntime edge cases', () => {
+  it('does not restore a removed thinking level when recovering a model without a selector', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_no_level', DIRECTORY, refuse);
+
+    await session.configure('model', 'gpt-oss-120b-medium');
+    await answerOf(session, 'drop-session');
+
+    expect(await answerOf(session, 'again')).toBe('echo: again ({"model":"gpt-oss-120b-medium"})');
+  });
+
   it('honors an explicit level even when a model switch changed its default, including after a resume', async () => {
     const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
 

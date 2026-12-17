@@ -4,6 +4,7 @@ import { parseArgs } from 'node:util';
 
 import { connectAgyClient } from '../../../src/acp/client/client.ts';
 import { DEFAULT_AGY_ARGS, spawnAgy } from '../../../src/agy/process/process.ts';
+import { readCatalog } from '../../../src/opencode/models/models.ts';
 
 const { values } = parseArgs({
   options: {
@@ -34,6 +35,7 @@ try {
       JSON.stringify(
         {
           sessionId: session.sessionId,
+          models: readCatalog(session).models,
           modes: session.modes?.availableModes.map((mode) => mode.id),
           configOptions: session.configOptions?.map((option) => ({
             id: option.id,

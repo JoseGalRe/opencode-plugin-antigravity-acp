@@ -36,7 +36,8 @@ Only `agy` talks to Google.
 ## Requirements
 
 - [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0 or later, which has `agy acp`. Check with
-  `agy acp --help`. Some features need a newer `agy`; each says which. See the
+  `agy acp --help`. We recommend 1.6.0 or later for its fix to per-turn forks after configuration changes.
+  Some features need a newer `agy`; each says which. See the
   [Antigravity CLI changelog](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md)
   for changes by version.
 - Signed in once: run `agy login` (`agy` 1.5.28 or later; over SSH it asks you to paste a code), `agy` interactively, or
@@ -127,9 +128,11 @@ accepts `true` (default note), `false` or blank text (off), or a string (replace
 ## What you get
 
 - **A provider in OpenCode.** The Gemini models `agy` offers (every model with `"models": "all"`) appear under
-  `antigravity/…`, with `agy`'s thinking levels (`low` … `xhigh`) as variants: pick `antigravity/gemini-4-neon#high`
-  like any other model. When a model switch also changes the thinking level, the plugin uses the settings returned
-  by `agy` to decide whether it needs to reapply your selected variant.
+  `antigravity/…`. Pick a thinking level as a variant, for example `antigravity/gemini-4-neon#high`. When `agy`
+  lists variants per model, the plugin offers only those levels: in 1.6.0 Carbon goes up to `high`, Neon and
+  Hydrogen to `xhigh`, and Orchestrator has no level selector. Older servers that omit this list use the session's
+  levels. On upgrade the plugin refreshes a catalog with global levels and keeps learned context windows. It checks
+  the live settings before applying a variant. If a saved choice is unavailable, the model keeps its current level.
 - **One `agy` conversation per OpenCode session.** `agy` keeps the conversation; each of your messages is one turn.
   Its thoughts stream as reasoning and its text as the answer.
 - **`agy` runs its own tools**, shown in OpenCode as completed tool calls. When `agy` asks permission, OpenCode's
@@ -167,7 +170,8 @@ accepts `true` (default note), `false` or blank text (off), or a string (replace
 `agy` gets the tools OpenCode offers in your session (skills, questions, subagents, Code Mode's `execute`, tools of
 other plugins and MCP servers) as an MCP server named `opencode`; the model sees them as `mcp_opencode_<tool>`. Tools
 `agy` has its own of are not passed: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `bash`, `webfetch` and
-`websearch`. Turn it all off with `"tools": false`.
+`websearch`. The bridge lists tools in name order and skips empty names, `.` and `..`, and names containing path
+separators or control characters. Turn it all off with `"tools": false`.
 
 **A call.** `agy` keeps the conversation and decides when to call a tool. The plugin hands the call to OpenCode, which
 runs it like any of its own tool calls, under your permission rules and in OpenCode's UI; the result goes back to
@@ -328,7 +332,7 @@ model's context window is taken from what `agy` reports during a turn and saved 
 pnpm install       # also points git at the hooks in .vite-hooks/
 pnpm ready         # format check, lint, type check and tests with coverage
 pnpm build         # dist/index.js, dependencies included
-pnpm smoke         # talks to your real `agy` without prompting: no quota spent
+pnpm smoke         # lists models and their thinking levels from your real `agy` without spending quota
 pnpm release       # publishes the version to the configured release server (see docs/releasing.md)
 ```
 
