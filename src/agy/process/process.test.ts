@@ -1,12 +1,15 @@
+import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
 
 import { connectAgyClient } from '../../acp/client/client.ts';
 
 import { DEFAULT_AGY_ARGS, spawnAgy } from './process.ts';
+
+vi.mock('node:child_process', { spy: true });
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
 
@@ -24,6 +27,12 @@ describe('spawnAgy', () => {
         stderr += text;
       },
     });
+
+    expect(spawn).toHaveBeenCalledWith(
+      process.execPath,
+      [FAKE_AGY, ...DEFAULT_AGY_ARGS],
+      expect.objectContaining({ cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }),
+    );
 
     const chunks: string[] = [];
 
