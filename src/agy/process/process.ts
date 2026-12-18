@@ -15,6 +15,7 @@ export function spawnAgy(options: AgyProcessOptions): AgyProcess {
     cwd: options.cwd,
     env: { ...process.env, ...options.extraEnv },
     stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
   });
 
   const exited = new Promise<AgyExit>((resolve, reject) => {
