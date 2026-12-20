@@ -1,5 +1,12 @@
 # opencode-plugin-antigravity-acp
 
+## 0.16.2
+
+### Patch Changes
+
+- On Windows, starting `agy acp` from an OpenCode service no longer opens an extra console window.
+  Thanks to [@Zozi96](https://github.com/Zozi96) for the fix in [#2](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/2).
+
 ## 0.16.1
 
 ### Patch Changes
