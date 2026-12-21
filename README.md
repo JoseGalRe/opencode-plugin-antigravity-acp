@@ -167,10 +167,10 @@ accepts `true` (default note), `false` or blank text (off), or a string (replace
 
 ## OpenCode's tools in Antigravity
 
-`agy` gets the tools OpenCode offers in your session (skills, questions, subagents, Code Mode's `execute`, tools of
+`agy` gets the tools OpenCode offers in your session (skills, questions, Code Mode's `execute`, tools of
 other plugins and MCP servers) as an MCP server named `opencode`; the model sees them as `mcp_opencode_<tool>`. Tools
-`agy` has its own of are not passed: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `bash`, `webfetch` and
-`websearch`. The bridge lists tools in name order and skips empty names, `.` and `..`, and names containing path
+`agy` has its own of are not passed: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `bash`, `subagent`,
+`webfetch` and `websearch`. The bridge lists tools in name order and skips empty names, `.` and `..`, and names containing path
 separators or control characters. Turn it all off with `"tools": false`.
 
 **A call.** `agy` keeps the conversation and decides when to call a tool. The plugin hands the call to OpenCode, which
@@ -218,7 +218,7 @@ Defaults are hints; the plugin never picks one for you. Skipping every question 
 leaving a required answer out of a partial reply or giving an invalid answer cancels it. Keep secrets out of questions.
 
 **The 3-minute limit.** `agy` stops waiting for an MCP tool after 3 minutes. A tool OpenCode takes longer to answer (a
-subagent, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
+long-running plugin tool, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
 it, and what `agy` had said shows when the tool finishes, followed by an error that names the tool and how long `agy`
 waited. Send a new message to go on. The limit cannot be changed for the server the plugin passes (still so with `agy`
 1.5.30), and adding the bridge to Antigravity's own `~/.gemini/config/mcp_config.json` (where `timeoutSeconds: -1`

@@ -4,7 +4,8 @@ import type { Plugin } from '@opencode/plugin';
 
 /**
  * OpenCode tools never offered to `agy` through the bridge: `agy` has its own for reading, writing, editing (`patch`
- * too), searching, commands and the web (decided 2026-12-02). Every other tool OpenCode offers passes.
+ * too), searching, commands, subagents and the web (decided 2026-12-02; `subagent` added 2026-12-21). Every other tool
+ * OpenCode offers passes.
  */
 export const AGY_OWN_TOOLS: ReadonlySet<string> = new Set([
   'read',
@@ -14,6 +15,7 @@ export const AGY_OWN_TOOLS: ReadonlySet<string> = new Set([
   'grep',
   'shell',
   'bash',
+  'subagent',
   'webfetch',
   'websearch',
   'patch',
@@ -113,7 +115,7 @@ export const TOOLS_PROMPT: ToolsPromptText = {
     'When it offers `execute`, that tool’s description lists what its code can reach.',
   ].join(' '),
   closing: [
-    'Use `subagent` and other agents only when the user asks for one, not to hand off your own work.',
+    'Use editor agents only when the user asks for one, not to hand off your own work.',
     'Do not create schedules, automations or other background or automated runs.',
     'For ordinary questions use your own `ask_question` tool: OpenCode shows its question form and waits for the answer.',
     'MCP calls waiting for the user (cards, forms) fail after 3 minutes.',

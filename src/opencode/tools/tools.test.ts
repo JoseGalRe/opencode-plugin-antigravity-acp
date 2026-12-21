@@ -44,7 +44,7 @@ describe('bridgeableTools', () => {
       'execute',
     ].map((name) => tool(name, `${name} tool`));
 
-    expect(bridgeableTools(offered).map((bridged) => bridged.name)).toEqual(['execute', 'question', 'skill', 'subagent']);
+    expect(bridgeableTools(offered).map((bridged) => bridged.name)).toEqual(['execute', 'question', 'skill']);
   });
 
   it('keeps safe names in a stable order across reconnects and drops unsafe MCP names', () => {
@@ -369,7 +369,7 @@ describe('codemodeCatalog', () => {
   });
 
   it('groups Code Mode tools by namespace, by a shared prefix, or alone, naming members without the group prefix', () => {
-    expect(groupLines(codemodeCatalog(bridge('question', 'skill', 'subagent', 'execute'), REGISTRY, CATALOG_LIMIT))).toEqual([
+    expect(groupLines(codemodeCatalog(bridge('question', 'skill', 'execute'), REGISTRY, CATALOG_LIMIT))).toEqual([
       '- generate_video — Generates a video from a prompt, optionally starting or ending on given images and guided by reference images, videos or audio.',
       '- opencode: list_mcp_events, list_mcp_resources, read_mcp_resource, worktree_list, worktree_remove',
       '- opencode.session: move, rename',

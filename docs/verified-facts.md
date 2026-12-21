@@ -66,6 +66,12 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Turns, usage and compaction
 
+- Checked 2026-12-21 with `agy acp` 1.6.1 (`gemini-4-neon`, `thought_level` `low`): `agy`'s native `invoke_subagent`
+  (`TypeName: "research"`) emitted `tool_call` (`status: "in_progress"`, `kind: "other"`, `rawInput: { Prompt, Role,
+  TypeName }`) and 60 ms later `tool_call_update` (`status: "completed"`, no `content` or `rawOutput`) as soon as the
+  subagent launched. `session/prompt` stayed open (~8 s) until the subagent finished and woke the parent, which then
+  streamed the final answer and ended `end_turn`. No child progress, child tool calls, subagent conversation ID or
+  permission requests were emitted over ACP while the subagent ran.
 - On 2026-12-16 `agy acp` 1.5.32 advertised `usage` in `available_commands_update`. On a fresh session `/usage`
   returned `agent_message_chunk` text with `### Session`, `- Context: 0 / 1048576 tokens (0%)` and
   `- Total tokens: 0`, followed by `### Quota`, then `end_turn`. Nonzero counts are tested with the fixture.
