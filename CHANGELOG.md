@@ -1,5 +1,13 @@
 # opencode-plugin-antigravity-acp
 
+## 0.16.3
+
+### Patch Changes
+
+- OpenCode's `subagent` tool is no longer bridged to `agy`, so delegating to a subagent uses `agy`'s native
+  `invoke_subagent` within the same turn instead of spawning a child OpenCode session that fails on Antigravity.
+  Fixes [#3](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/issues/3).
+
 ## 0.16.2
 
 ### Patch Changes
