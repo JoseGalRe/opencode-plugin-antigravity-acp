@@ -553,7 +553,12 @@ export function createAgyRuntime(options: AgyRuntimeOptions): AgyRuntime {
           listeners.set(id, onUpdate);
 
           try {
-            return await recovering(() => client.prompt({ sessionId: id, prompt: [...prompt] }, signal));
+            return await recovering(() => {
+              // Cancellation may have landed while waiting for a usage read or a session resume.
+              signal?.throwIfAborted();
+
+              return client.prompt({ sessionId: id, prompt: [...prompt] }, signal);
+            });
           } finally {
             if (listeners.get(id) === onUpdate) {
               listeners.delete(id);

@@ -48,6 +48,20 @@ async function answerOf(session: AgySession, text: string): Promise<string> {
 }
 
 describe('createAgyRuntime edge cases', () => {
+  it('does not dispatch a continuation cancelled before the prompt is sent', async () => {
+    const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
+
+    const session = await agy.session('ses_skip', DIRECTORY, refuse);
+    const controller = new AbortController();
+    const update = vi.fn<Parameters<AgySession['prompt']>[1]>();
+    const prompt = session.prompt([{ type: 'text', text: 'continue' }], update, controller.signal);
+
+    controller.abort(new Error('stopped'));
+
+    await expect(prompt).rejects.toThrow('stopped');
+    expect(update).not.toHaveBeenCalled();
+  });
+
   it('does not restore a removed thinking level when recovering a model without a selector', async () => {
     const { agy } = createRuntime(process.execPath, [FAKE_AGY, ...DEFAULT_AGY_ARGS]);
 

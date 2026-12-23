@@ -131,9 +131,9 @@ export type AgySession = {
   /**
    * Runs one turn and passes its updates to `onUpdate` while it runs.
    *
-   * @param prompt The user's content blocks.
+   * @param prompt The user's content blocks or the opted-in `continue` follow-up.
    * @param onUpdate Receives each `session/update` of the turn, in order.
-   * @param signal Cancels the turn when aborted (`session/cancel`).
+   * @param signal Aborting before dispatch rejects without sending. During the turn it sends `session/cancel`.
    *
    * @returns The `session/prompt` response, with the turn's `stopReason`.
    *
