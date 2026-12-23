@@ -9,7 +9,20 @@ import type { CallOptions, LanguageModel, StreamResult } from '../ai-sdk/ai-sdk.
 import type { HeldFiles } from '../prompt/prompt.types.ts';
 import type { RunTurn } from '../turn-runner/turn-runner.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
-import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { ContentBlock, PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
+
+/**
+ * Only the exact diagnostic in the report is eligible for a continuation. A 404 alone says nothing about
+ * whether the resource will become available again.
+ */
+const NOT_FOUND = '⚠ NOT_FOUND (code 404): Requested entity was not found.';
+
+/**
+ * `agy acp` 1.6.2 emits terminal errors as a single `agent_message_chunk` (`\n⚠ %s\n`, bare U+26A0) with its own
+ * `messageId` right before `end_turn`. Cap length to avoid retaining long text.
+ */
+const WARNING_LIMIT = 1_024;
+const WARNING_CHUNK = /^\n(⚠ [^\r\n]+)\n$/;
 
 /**
  * Creates the AI SDK language model OpenCode streams one `agy` model through. A `doStream` call with new user input
@@ -93,20 +106,71 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
       await session.configure(THOUGHT_LEVEL_OPTION_ID, variant);
     }
 
-    const run: RunTurn = async (onUpdate, signal) => {
-      const onTurnUpdate = (update: SessionUpdate) => {
-        if (update.sessionUpdate === 'usage_update' && update.size > 0) {
-          context.onContextWindow(modelId, update.size);
-        }
+    const run: RunTurn = async (onUpdate, signal, beginContinuation) => {
+      const send = async (blocks: readonly ContentBlock[]) => {
+        let lastText: string | undefined;
+        let lastMessageId: string | undefined;
+        let hasText = false;
 
-        onUpdate(update);
+        const onTurnUpdate = (update: SessionUpdate) => {
+          if (update.sessionUpdate === 'usage_update' && update.size > 0) {
+            context.onContextWindow(modelId, update.size);
+          }
+
+          if (update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+            const id = update.messageId ?? undefined;
+
+            if (!hasText || id !== lastMessageId) {
+              hasText = true;
+              lastMessageId = id;
+              lastText = update.content.text;
+            } else {
+              lastText = undefined;
+            }
+          } else if (
+            update.sessionUpdate === 'agent_message_chunk' ||
+            update.sessionUpdate === 'agent_thought_chunk' ||
+            update.sessionUpdate === 'tool_call' ||
+            update.sessionUpdate === 'tool_call_update'
+          ) {
+            hasText = false;
+            lastMessageId = undefined;
+            lastText = undefined;
+          }
+
+          onUpdate(update);
+        };
+
+        const response = await session.prompt(blocks, onTurnUpdate, signal);
+        const warning = terminalWarning(response, lastText, prompt);
+
+        return warning ? { response, error: new Error(warning) } : response;
       };
 
-      const response = await session.prompt(prompt, onTurnUpdate, signal);
+      const first = await send(prompt);
 
-      context.onTurnEnd?.(sessionID, session);
+      try {
+        if (
+          'stopReason' in first ||
+          !context.autoRetry ||
+          first.error.message !== NOT_FOUND ||
+          !beginContinuation(first.response)
+        ) {
+          return first;
+        }
 
-      return response;
+        try {
+          return await send([{ type: 'text', text: 'continue' }]);
+        } catch (error: unknown) {
+          // The translator already saved the first response's usage. Keep it separate from newer usage updates.
+          return {
+            response: { stopReason: first.response.stopReason },
+            error: error instanceof Error ? error : new Error(String(error)),
+          };
+        }
+      } finally {
+        context.onTurnEnd?.(sessionID, session);
+      }
     };
 
     const stream = await context.runtime.turns.start(sessionID, run, options.abortSignal, session.id);
@@ -122,6 +186,33 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
     doGenerate: () => Promise.reject(new Error('Antigravity models stream their turns; use doStream')),
     doStream,
   };
+}
+
+function terminalWarning(
+  response: PromptResponse,
+  lastText: string | undefined,
+  prompt: readonly ContentBlock[],
+): string | undefined {
+  if (response.stopReason !== 'end_turn' || lastText === undefined) {
+    return undefined;
+  }
+
+  const warning = WARNING_CHUNK.exec(lastText)?.[1];
+
+  if (!warning || warning.length > WARNING_LIMIT) {
+    return undefined;
+  }
+
+  // A model can quote a diagnostic verbatim, complete with end_turn. Check text split across prompt parts too.
+  const supplied = prompt.map((block) => {
+    if (block.type === 'resource' && 'text' in block.resource) {
+      return block.resource.text;
+    }
+
+    return block.type === 'text' ? block.text : '';
+  });
+
+  return supplied.join('').includes(warning) ? undefined : warning;
 }
 
 function header(headers: CallOptions['headers'], name: string): string | undefined {

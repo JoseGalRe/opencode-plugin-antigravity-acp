@@ -175,6 +175,46 @@ describe('createTurnRunner', () => {
     ]);
   });
 
+  it.each([true, false])('allows recovery across a parked call only after success (isError: %s)', async (isError) => {
+    const turns = runner();
+    const turn = fakeTurn();
+    const decision = vi.fn<(allowed: boolean) => void>();
+
+    const run: RunTurn = async (update, signal, beginContinuation) => {
+      const response = await turn.run(update, signal, beginContinuation);
+
+      decision(beginContinuation({ stopReason: 'end_turn' }));
+
+      return response;
+    };
+
+    const first = await turns.start('ses_1', run);
+
+    turns.call('ses_1', fakeCall('skill').call);
+
+    const id = toolCallId(await readAll(first));
+    const second = turns.resume('ses_1', [{ toolCallId: id, result: { ...RESULT, isError } }]);
+
+    turn.finish({ stopReason: 'end_turn' });
+    await readAll(second);
+
+    expect(decision).toHaveBeenCalledExactlyOnceWith(!isError);
+  });
+
+  it('blocks recovery on a permission refusal even before a tool result arrives', async () => {
+    const turns = runner();
+
+    const run: RunTurn = (_update, _signal, beginContinuation) => {
+      turns.refuse('ses_1', 'read', 'Permission denied');
+
+      return Promise.resolve({ stopReason: beginContinuation({ stopReason: 'end_turn' }) ? 'end_turn' : 'refusal' });
+    };
+
+    const parts = await readAll(await turns.start('ses_1', run));
+
+    expect(parts.at(-1)).toMatchObject({ finishReason: { raw: 'refusal' } });
+  });
+
   it('streams a call that arrives while parked in the resumed model call, and parks again', async () => {
     const turns = runner();
     const turn = fakeTurn();

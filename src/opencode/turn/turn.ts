@@ -61,6 +61,8 @@ export function createTurnTranslator(
   let open: OpenBlock | undefined;
   let blocks = 0;
   let contextTokens: number | undefined;
+  let previousUsage: FinishUsage | undefined;
+  let awaitingContinuation = false;
 
   // The `messageId` of the turn's latest message chunk (`step-3`, agy 1.5.28): a fork cut there keeps this turn.
   let messageId: string | undefined;
@@ -158,6 +160,18 @@ export function createTurnTranslator(
 
   return {
     update: (update) => {
+      // Without a new message ID, a cut at the failed answer would silently drop the continuation.
+      if (
+        awaitingContinuation &&
+        (update.sessionUpdate === 'agent_message_chunk' ||
+          update.sessionUpdate === 'agent_thought_chunk' ||
+          update.sessionUpdate === 'tool_call' ||
+          update.sessionUpdate === 'tool_call_update')
+      ) {
+        messageId = undefined;
+        awaitingContinuation = false;
+      }
+
       switch (update.sessionUpdate) {
         case 'agent_message_chunk': {
           learnMessageId(update);
@@ -236,11 +250,19 @@ export function createTurnTranslator(
 
       return [...close(), { type: 'finish', finishReason: { unified: 'tool-calls', raw: 'tool_calls' }, usage }];
     },
-    finish: (response, cause) => {
+    beginContinuation: (response) => {
+      previousUsage = usageOf(readTurnUsage(response), contextTokens);
+      contextTokens = undefined;
+      awaitingContinuation = true;
+
+      return delta('text', '\n\nContinuing once after the Antigravity 404…\n\n');
+    },
+    finish: (response, cause, error) => {
       const parts = close();
       const stopReason = cause === undefined ? response.stopReason : 'cancelled';
       const end = turnEnd();
-      const usage = usageOf(readTurnUsage(response), contextTokens);
+      const counts = readTurnUsage(response);
+      const usage = previousUsage && !counts && contextTokens === undefined ? previousUsage : usageOf(counts, contextTokens);
 
       for (const toolCallId of tools.keys()) {
         parts.push(...toolResult(toolCallId, { output: `Not finished: the turn ended (${stopReason}).` }, true));
@@ -251,7 +273,7 @@ export function createTurnTranslator(
       if (stopReason !== 'cancelled' || end || usage.inputTokens.total !== undefined) {
         parts.push({
           type: 'finish',
-          finishReason: { unified: FINISH_REASONS[stopReason], raw: stopReason },
+          finishReason: { unified: error && !cause ? 'error' : FINISH_REASONS[stopReason], raw: stopReason },
           usage,
           ...(end === undefined ? {} : { providerMetadata: { [PROVIDER_ID]: { ...end } } }),
         });
@@ -259,6 +281,8 @@ export function createTurnTranslator(
 
       if (stopReason === 'cancelled') {
         parts.push({ type: 'error', error: new Error(cause ?? CANCELLED_BY_AGY) });
+      } else if (error) {
+        parts.push({ type: 'error', error });
       }
 
       return parts;

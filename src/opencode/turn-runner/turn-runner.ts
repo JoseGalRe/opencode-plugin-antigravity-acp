@@ -8,7 +8,7 @@ import { PARK_SETTLE, PARK_TTL, PARK_WAIT, PREVIOUS_TURN_TIMEOUT } from './turn-
 import type { CallToolResult } from '../../mcp/bridge/bridge.types.ts';
 import type { StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { LiveTurn, TurnRunner, TurnRunnerOptions, TurnSink } from './turn-runner.types.ts';
-import type { SessionUpdate } from '@agentclientprotocol/sdk';
+import type { PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
 
 /**
  * The answer to a bridged call that no turn can take.
@@ -291,6 +291,7 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         ended: false,
         parkWaiting: false,
         cause: undefined,
+        continuationBlocked: false,
         keep: false,
         parkTimer: undefined,
         settleTimer: undefined,
@@ -306,6 +307,13 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
           return;
         }
 
+        if (
+          (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') &&
+          update.status === 'failed'
+        ) {
+          turn.continuationBlocked = true;
+        }
+
         emit(turn, turn.translator.update(update));
 
         if (turn.parkWaiting && turn.sink && !turn.translator.unsettled()) {
@@ -313,11 +321,26 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
         }
       };
 
+      const beginContinuation = (response: PromptResponse) => {
+        if (turn.controller.signal.aborted || turn.continuationBlocked || turn.pending.size || turn.translator.unsettled()) {
+          return false;
+        }
+
+        turn.continuationBlocked = true;
+        emit(turn, turn.translator.beginContinuation(response));
+
+        return true;
+      };
+
       const runTurn = async () => {
         try {
-          const response = await run(onUpdate, turn.controller.signal);
+          const result = await run(onUpdate, turn.controller.signal, beginContinuation);
 
-          end(turn, turn.translator.finish(response, turn.cause));
+          if ('stopReason' in result) {
+            end(turn, turn.translator.finish(result, turn.cause));
+          } else {
+            end(turn, turn.translator.finish(result.response, turn.cause, result.error));
+          }
         } catch (error: unknown) {
           end(turn, turn.cause ? turn.translator.finish({ stopReason: 'cancelled' }, turn.cause) : [{ type: 'error', error }]);
         } finally {
@@ -350,12 +373,18 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       for (const { toolCallId, result } of results) {
         const call = turn.pending.get(toolCallId);
 
+        if (call && result.isError) {
+          turn.continuationBlocked = true;
+        }
+
+        turn.awaiting.delete(toolCallId);
         turn.pending.delete(toolCallId);
         call?.respond(result);
       }
 
       // OpenCode got these calls and sent no result for them: agy must not wait for them.
       for (const toolCallId of turn.awaiting) {
+        turn.continuationBlocked = true;
         turn.pending.get(toolCallId)?.respond(TURN_OVER);
         turn.pending.delete(toolCallId);
       }
@@ -406,7 +435,12 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
       }
     },
     refuse: (sessionID, toolCallId, reason) => {
-      turns.get(sessionID)?.translator.refuse(toolCallId, reason);
+      const turn = turns.get(sessionID);
+
+      if (turn) {
+        turn.continuationBlocked = true;
+        turn.translator.refuse(toolCallId, reason);
+      }
     },
     dispose: () => {
       for (const turn of turns.values()) {

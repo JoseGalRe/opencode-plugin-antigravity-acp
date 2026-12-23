@@ -409,6 +409,19 @@ function textOf(parts: readonly StreamPart[]): string {
   return parts.map((part) => (part.type === 'text-delta' ? part.delta : '')).join('');
 }
 
+async function terminal404(autoRetry?: boolean): Promise<StreamPart[]> {
+  const harness = createHarness({ options: { autoRetry } });
+
+  cleanups.push(await setup(harness.context));
+
+  const turn = await languageModelOf(harness)?.doStream({
+    prompt: [{ role: 'user', content: [{ type: 'text', text: 'terminal-404' }] }],
+    headers: { [SESSION_HEADER]: 'ses_warning' },
+  });
+
+  return turn ? collect(turn.stream) : [];
+}
+
 function languageModelOf(harness: Harness): LanguageModel | undefined {
   const input = { model: { id: 'gemini-4-neon' } } as AISDKHooks['language'];
 
@@ -935,6 +948,30 @@ describe('setup', () => {
     });
 
     expect(textOf(turn ? await collect(turn.stream) : [])).toBe(`append: ${expected}`);
+  });
+
+  it('fails a terminal 404 by default and retains the partial answer, usage and fork point', async () => {
+    const parts = await terminal404();
+    const finish = parts.find((part) => part.type === 'finish');
+
+    expect(textOf(parts)).toContain('Partial answer.');
+    expect(textOf(parts)).not.toContain('echo: continue');
+    expect(finish?.providerMetadata?.['antigravity']).toMatchObject({ messageId: expect.stringMatching(/^step-/) });
+    expect(finish?.usage.inputTokens.total).toBe(123);
+    expect(finish?.finishReason.unified).toBe('error');
+    expect(parts.at(-1)).toEqual({
+      type: 'error',
+      error: new Error('⚠ NOT_FOUND (code 404): Requested entity was not found.'),
+    });
+  });
+
+  it('visibly continues the same turn after a terminal 404 when autoRetry is enabled', async () => {
+    const parts = await terminal404(true);
+
+    expect(textOf(parts)).toContain('Continuing once');
+    expect(textOf(parts)).toContain('echo: continue');
+    expect(parts.filter((part) => part.type === 'finish')).toHaveLength(1);
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
   });
 
   it('passes only a variant supported by the selected model, including after a restart', async () => {

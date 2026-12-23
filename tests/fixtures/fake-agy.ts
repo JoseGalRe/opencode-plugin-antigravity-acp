@@ -1,5 +1,6 @@
 // A stand-in for `agy acp`: an ACP server on stdio shaped like agy 1.5.16. `session/new` offers Gemini, Claude
 // and GPT-OSS models and the thinking levels; each turn thinks, runs one tool and answers with the prompt's text.
+// `terminal-404` simulates a mid-turn 404: partial text, then agy's standalone `\n⚠ ...\n` chunk on a fresh step.
 // A prompt containing "permission" asks for permission first and reports the outcome; a refused command also fails
 // its call `perm-1` with agy's "user denied" text ("bridged-permission" asks it
 // for `mcp_opencode_skill`, `mcp_opencode_b4823f84_skill` when `disambiguated`, or `mcp_opencode_db_query` when the
@@ -606,6 +607,20 @@ agent()
     steps.set(sessionId, (steps.get(sessionId) ?? -1) + 2);
 
     const update = (value: SessionUpdate) => client.notify('session/update', { sessionId, update: stamped(sessionId, value) });
+
+    if (text === 'terminal-404') {
+      await update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Partial answer.' } });
+
+      steps.set(sessionId, (steps.get(sessionId) ?? 1) + 2);
+
+      await update({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: '\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n' },
+      });
+      await update({ sessionUpdate: 'usage_update', used: 123, size: 1_048_576 });
+
+      return { stopReason: 'end_turn' };
+    }
 
     // The session this one was forked from in this process, if any.
     if (text.includes('show-fork')) {

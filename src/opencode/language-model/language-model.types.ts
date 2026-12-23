@@ -33,6 +33,10 @@ export type LanguageModelContext = {
    */
   readonly tools: boolean;
   /**
+   * Opts an interactive turn into one recovery prompt on a terminal 404. Omitted or false: report the error.
+   */
+  readonly autoRetry?: boolean;
+  /**
    * Which models it runs (the `models` option): a model outside the scope is refused before anything reaches `agy`,
    * also one named by hand in OpenCode's config. Omitted: `gemini`.
    */

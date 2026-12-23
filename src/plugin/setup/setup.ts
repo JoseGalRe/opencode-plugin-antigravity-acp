@@ -337,6 +337,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         runtime,
         directory: context.location.directory,
         tools: options.tools,
+        autoRetry: options.autoRetry,
         models: options.models,
         toolRegistry,
         excludedTool,

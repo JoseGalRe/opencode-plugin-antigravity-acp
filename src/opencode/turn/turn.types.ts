@@ -113,6 +113,18 @@ export type TurnTranslator = {
    */
   readonly park: () => StreamPart[];
   /**
+   * Separates the failed prompt's usage from a continuation in the same stream. Call once before dispatch.
+   *
+   * @param response The failed prompt's ACP result, whose usage is kept as a fallback.
+   * @returns A visible notice in the current stream.
+   *
+   * @example
+   * ```ts
+   * emit(turn, turn.translator.beginContinuation(response));
+   * ```
+   */
+  readonly beginContinuation: (response: PromptResponse) => StreamPart[];
+  /**
    * Ends the turn: closes the open block, settles tool calls that never finished as errors, and adds the `finish`
    * part. Call it once, after `session/prompt` resolved. When the translator knows the ACP session and `agy` gave the
    * turn's messages a `messageId`, `finish` carries both as `providerMetadata.antigravity` (an `AgyTurnRef`): OpenCode
@@ -124,8 +136,9 @@ export type TurnTranslator = {
    *
    * @param response The `session/prompt` response with the turn's `stopReason`.
    * @param cause Why the plugin cancelled the turn. Omitted: use the ACP stop reason.
+   * @param error A terminal failure after an ACP response, if any. Cancellation takes precedence.
    *
-   * @returns The closing parts, the last one being `finish`, or `error` for a cancelled turn.
+   * @returns The closing parts, the last one being `finish`, or `error` for a failed or cancelled turn.
    *
    * @example
    * ```ts
@@ -136,7 +149,7 @@ export type TurnTranslator = {
    * }
    * ```
    */
-  readonly finish: (response: PromptResponse, cause?: string) => StreamPart[];
+  readonly finish: (response: PromptResponse, cause?: string, error?: Error) => StreamPart[];
 };
 
 /**

@@ -15,7 +15,7 @@ import { createTurnRunner } from '../turn-runner/turn-runner.ts';
 import { createLanguageModel } from './language-model.ts';
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 
-import type { AgyRuntime, RequestPermission } from '../../agy/runtime/runtime.types.ts';
+import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtime/runtime.types.ts';
 import type { CallOptions, PromptMessage, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../models/models.types.ts';
 import type { RegistryTool, ToolRegistry, ToolResultOutput } from '../tools/tools.types.ts';
@@ -515,6 +515,317 @@ describe('createLanguageModel', () => {
     await reader.cancel();
 
     expect(promptSignal?.aborted).toBe(true);
+  });
+});
+
+async function streamWarning(
+  prompt: AgySession['prompt'],
+  input: string | Extract<PromptMessage, { role: 'user' }>['content'] = 'read the file',
+  abortSignal?: AbortSignal,
+) {
+  const session: AgySession = {
+    id: 'agy-warning',
+    configure: () => Promise.resolve(),
+    prompt,
+    title: () => Promise.resolve(undefined),
+  };
+
+  const agy = { ...startRuntime(), session: () => Promise.resolve(session) };
+
+  const onTurnEnd = vi.fn<NonNullable<LanguageModelContext['onTurnEnd']>>();
+  const model = createLanguageModel('gemini-helium', modelContext(agy, { autoRetry: true, onTurnEnd }));
+
+  const { stream } = await model.doStream({
+    prompt: [{ role: 'user', content: typeof input === 'string' ? [{ type: 'text', text: input }] : input }],
+    headers: { [SESSION_HEADER]: 'ses_warning' },
+    ...(abortSignal ? { abortSignal } : {}),
+  });
+
+  const parts = await collect(stream);
+
+  expect(onTurnEnd).toHaveBeenCalledExactlyOnceWith('ses_warning', session);
+
+  return parts;
+}
+
+describe('terminal ACP warnings', () => {
+  const warning = '⚠ NOT_FOUND (code 404): Requested entity was not found.';
+  const warningChunk = `\n${warning}\n`;
+
+  it('stops after one continuation, preserving the last usage and message ID on failure', async () => {
+    const prompt = vi.fn<AgySession['prompt']>((blocks, update) => {
+      const continued = blocks.some((block) => block.type === 'text' && block.text === 'continue');
+
+      update({
+        sessionUpdate: 'agent_message_chunk',
+        messageId: continued ? 'step-3' : 'step-1',
+        content: { type: 'text', text: warningChunk },
+      });
+      update({ sessionUpdate: 'usage_update', used: continued ? 99 : 55, size: 1000 });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    const parts = await streamWarning(prompt);
+
+    expect(prompt).toHaveBeenCalledTimes(2);
+    expect(prompt.mock.calls[1]?.[0]).toEqual([{ type: 'text', text: 'continue' }]);
+
+    expect(parts.at(-2)).toMatchObject({
+      type: 'finish',
+      finishReason: { unified: 'error', raw: 'end_turn' },
+      providerMetadata: { antigravity: { sessionId: 'agy-warning', messageId: 'step-3' } },
+      usage: { inputTokens: { total: 99 } },
+    });
+
+    expect(parts.at(-1)).toEqual({ type: 'error', error: new Error(warning) });
+  });
+
+  it('keeps the first context size and fork point out of a continuation with its own counts but no ID', async () => {
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: warningChunk } });
+        update({ sessionUpdate: 'usage_update', used: 55, size: 1000 });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      })
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered' } });
+
+        return Promise.resolve({ stopReason: 'end_turn' as const, usage: { inputTokens: 90, outputTokens: 9 } });
+      });
+
+    const finish = (await streamWarning(prompt)).at(-1);
+
+    expect(finish).toMatchObject({ type: 'finish', usage: { inputTokens: { total: 90 }, outputTokens: { total: 9 } } });
+    expect(finish).not.toHaveProperty('providerMetadata');
+  });
+
+  it('uses the latest occupancy when a continuation rejects after reporting usage', async () => {
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: warningChunk } });
+
+        return Promise.resolve({ stopReason: 'end_turn' as const, usage: { inputTokens: 50, outputTokens: 5 } });
+      })
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'usage_update', used: 99, size: 1000 });
+
+        return Promise.reject(new Error('disconnected'));
+      });
+
+    const parts = await streamWarning(prompt);
+
+    expect(parts.at(-2)).toMatchObject({ type: 'finish', usage: { inputTokens: { total: 99 } } });
+    expect(parts.at(-1)).toEqual({ type: 'error', error: new Error('disconnected') });
+  });
+
+  it.each([new Error('disconnected'), 'disconnected'])('keeps the first fork point if continue rejects: %s', async (error) => {
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: warningChunk } });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      })
+      .mockRejectedValueOnce(error);
+
+    const parts = await streamWarning(prompt);
+
+    expect(parts.at(-2)).toMatchObject({ providerMetadata: { antigravity: { messageId: 'step-1' } } });
+    expect(parts.at(-1)).toEqual({ type: 'error', error: new Error('disconnected') });
+  });
+
+  it.each([
+    '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 45m30s.',
+    '⚠ RESOURCE_EXHAUSTED (code 429): Quota exhausted.',
+    '⚠ UNAUTHENTICATED (code 401): Sign in.',
+    '⚠ PERMISSION_DENIED (code 403): Permission denied.',
+    '⚠ NOT_FOUND (code 404): Another resource.',
+    '⚠ INTERNAL (code 500): Server error.',
+  ])('reports %s without continuing', async (diagnostic) => {
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'step-1',
+        content: { type: 'text', text: `\n${diagnostic}\n` },
+      });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    expect((await streamWarning(prompt)).at(-1)).toEqual({ type: 'error', error: new Error(diagnostic) });
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [`quote the following: ${warning}`, warningChunk],
+    ['explain', warning],
+    ['explain', `\n⚠\uFE0F NOT_FOUND (code 404): Requested entity was not found.\n`],
+    ['explain', `The message was ${warning}`],
+    ['explain', `\n${warning}\nRecovered.`],
+    ['explain', `\n⚠ INTERNAL (code 500): ${'x'.repeat(1025)}\n`],
+    ['explain', `\n⚠ INTERNAL (code 500): ${'x'.repeat(1002)}\n`],
+  ])('leaves quotes, prose and nonterminal diagnostics alone (%#)', async (input, answer) => {
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: answer } });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    const parts = await streamWarning(prompt, input);
+
+    expect(text(parts)).toBe(answer);
+    expect(parts.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it('ignores multi-chunk messages on the same ID and warnings followed by tool activity', async () => {
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: warningChunk } });
+      update({ sessionUpdate: 'tool_call', toolCallId: 't', title: 'read', status: 'completed' });
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-2', content: { type: 'text', text: 'Normal text.' } });
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-2', content: { type: 'text', text: warningChunk } });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    expect((await streamWarning(prompt)).at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it('continues a mid-turn 404 emitted on a fresh message ID after prior text', async () => {
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-5403', content: { type: 'text', text: 'Partial.' } });
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-5405', content: { type: 'text', text: warningChunk } });
+        update({ sessionUpdate: 'usage_update', used: 55, size: 1000 });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      })
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-5407', content: { type: 'text', text: 'Done.' } });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      });
+
+    const parts = await streamWarning(prompt);
+
+    expect(text(parts)).toContain('Partial.');
+    expect(text(parts)).toContain('Done.');
+
+    expect(parts.at(-1)).toMatchObject({
+      type: 'finish',
+      finishReason: { unified: 'stop' },
+      providerMetadata: { antigravity: { messageId: 'step-5407' } },
+      usage: { inputTokens: { total: 55 } },
+    });
+
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues an unnumbered diagnostic after a numbered message and falls back to the first usage', async () => {
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: 'Partial.' } });
+        update({ sessionUpdate: 'agent_message_chunk', messageId: null, content: { type: 'text', text: warningChunk } });
+        update({ sessionUpdate: 'usage_update', used: 55, size: 1000 });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      })
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_thought_chunk', messageId: 'step-3', content: { type: 'text', text: 'Thinking' } });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      });
+
+    expect((await streamWarning(prompt)).at(-1)).toMatchObject({
+      providerMetadata: { antigravity: { messageId: 'step-3' } },
+      usage: { inputTokens: { total: 55 } },
+    });
+
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('recognizes quotes from split user input and text attachments', async () => {
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: warningChunk } });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    const split = await streamWarning(prompt, [
+      { type: 'text', text: warning.slice(0, 12) },
+      { type: 'text', text: warning.slice(12) },
+    ]);
+
+    const attached = await streamWarning(prompt, [
+      { type: 'file', mediaType: 'image/png', data: 'AQID' },
+      { type: 'file', mediaType: 'text/plain', data: Buffer.from(warning) },
+    ]);
+
+    expect(split.at(-1)).toMatchObject({ finishReason: { unified: 'stop' } });
+    expect(attached.at(-1)).toMatchObject({ finishReason: { unified: 'stop' } });
+    expect(prompt).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not continue after a failed tool', async () => {
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({ sessionUpdate: 'tool_call', toolCallId: 't', title: 'read', status: 'failed' });
+      update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: warningChunk } });
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    expect((await streamWarning(prompt)).at(-1)).toEqual({ type: 'error', error: new Error(warning) });
+    expect(prompt).toHaveBeenCalledOnce();
+  });
+
+  it('gives cancellation precedence over a racing terminal warning', async () => {
+    const controller = new AbortController();
+    const prompt = vi.fn<AgySession['prompt']>((_blocks, update) => {
+      update({ sessionUpdate: 'agent_message_chunk', messageId: 'step-1', content: { type: 'text', text: warningChunk } });
+      controller.abort();
+
+      return Promise.resolve({ stopReason: 'end_turn' });
+    });
+
+    const parts = await streamWarning(prompt, 'read', controller.signal);
+
+    expect(prompt).toHaveBeenCalledOnce();
+    expect(parts.at(-2)).toMatchObject({ finishReason: { raw: 'cancelled', unified: 'other' } });
+
+    expect(parts.at(-1)).toMatchObject({
+      type: 'error',
+      error: expect.objectContaining({ message: expect.stringContaining('aborted') }),
+    });
+  });
+
+  it('cancels an in-flight continuation through the same signal', async () => {
+    const controller = new AbortController();
+
+    const prompt = vi
+      .fn<AgySession['prompt']>()
+      .mockImplementationOnce((_blocks, update) => {
+        update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: warningChunk } });
+
+        return Promise.resolve({ stopReason: 'end_turn' });
+      })
+      .mockImplementationOnce(() => {
+        controller.abort();
+
+        return Promise.resolve({ stopReason: 'cancelled' });
+      });
+
+    const parts = await streamWarning(prompt, 'read', controller.signal);
+
+    expect(prompt.mock.calls[1]?.[2]).toBe(prompt.mock.calls[0]?.[2]);
+    expect(prompt.mock.calls[1]?.[2]?.aborted).toBe(true);
+    expect(parts.at(-1)).toMatchObject({ type: 'error' });
   });
 });
 

@@ -29,19 +29,38 @@ export const PARK_TTL: number = 60 * 60 * 1_000;
 export const PREVIOUS_TURN_TIMEOUT: number = 10_000;
 
 /**
- * Runs one ACP turn: sends `session/prompt` and passes its updates on.
+ * Runs the user's prompt and any opted-in continuation, passing updates on in order.
  *
  * @param onUpdate Receives each `session/update` of the turn, in order.
  * @param signal Cancels the turn (`session/cancel`) when aborted.
+ * @param beginContinuation Call once with the failed response before sending `continue`. Returns false if blocked.
  *
- * @returns The `session/prompt` response.
+ * @returns The final ACP response, paired with an error when the stream must fail despite a response.
  *
  * @example
  * ```ts
  * const run: RunTurn = (onUpdate, signal) => session.prompt(blocks, onUpdate, signal);
  * ```
  */
-export type RunTurn = (onUpdate: (update: SessionUpdate) => void, signal: AbortSignal) => Promise<PromptResponse>;
+export type RunTurn = (
+  onUpdate: (update: SessionUpdate) => void,
+  signal: AbortSignal,
+  beginContinuation: (response: PromptResponse) => boolean,
+) => Promise<PromptResponse | TurnFailure>;
+
+/**
+ * A failed turn with a completed ACP prompt whose usage and fork point OpenCode can still record.
+ */
+export type TurnFailure = {
+  /**
+   * The last completed prompt, including any reported usage.
+   */
+  readonly response: PromptResponse;
+  /**
+   * The terminal warning or the failure of the continuation.
+   */
+  readonly error: Error;
+};
 
 /**
  * A call OpenCode runs for `agy` as the runner sees it: what to run and how to answer. Most come from the bridge (a
@@ -313,6 +332,10 @@ export type LiveTurn = {
    * `undefined` until it does. The first cause stays.
    */
   cause: string | undefined;
+  /**
+   * Set after a refusal or tool failure. Even if `agy` subsequently reports a 404, never continue automatically.
+   */
+  continuationBlocked: boolean;
   /**
    * Whether the turn was cancelled because `agy` cut a parked call: it is kept, ended, for the late result's model call.
    */
