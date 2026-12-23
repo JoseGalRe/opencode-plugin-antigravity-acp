@@ -35,6 +35,7 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     command = 'agy',
     args = [],
     autoCompact,
+    autoRetry = false,
     idleTimeout,
     tools = true,
     catalogLimit = CATALOG_LIMIT,
@@ -60,6 +61,10 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     throw new Error(`The antigravity plugin does not pass ${refused} to agy: it only talks to the default backend`);
   }
 
+  if (typeof autoRetry !== 'boolean') {
+    throw new Error('The antigravity plugin option `autoRetry` must be true or false');
+  }
+
   if (typeof tools !== 'boolean') {
     throw new Error('The antigravity plugin option `tools` must be true or false');
   }
@@ -82,6 +87,7 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
   const read = {
     command,
     args,
+    autoRetry,
     idleTimeout: timeout,
     tools,
     toolsPrompt: prompt,

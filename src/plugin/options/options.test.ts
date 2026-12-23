@@ -10,6 +10,7 @@ describe('readOptions', () => {
     expect(readOptions({})).toEqual({
       command: 'agy',
       args: [],
+      autoRetry: false,
       idleTimeout: DEFAULT_IDLE_TIMEOUT,
       tools: true,
       toolsPrompt: true,
@@ -17,6 +18,11 @@ describe('readOptions', () => {
       excludeTools: [],
       models: 'gemini',
     });
+  });
+
+  it('requires an explicit boolean to enable a recovery prompt', () => {
+    expect(readOptions({ autoRetry: true }).autoRetry).toBe(true);
+    expect(() => readOptions({ autoRetry: 'true' })).toThrow('`autoRetry`');
   });
 
   it('takes the Code Mode catalog limit as a positive whole number of characters, 4096 by default', () => {
@@ -85,6 +91,7 @@ describe('readOptions', () => {
     expect(readOptions({ command: '/opt/agy/bin/agy', args: ['--sandbox'] })).toEqual({
       command: '/opt/agy/bin/agy',
       args: ['--sandbox'],
+      autoRetry: false,
       idleTimeout: DEFAULT_IDLE_TIMEOUT,
       tools: true,
       toolsPrompt: true,

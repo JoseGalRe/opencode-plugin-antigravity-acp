@@ -8,7 +8,7 @@ export const DEFAULT_IDLE_TIMEOUT: number = 10 * 60 * 1_000;
 
 /**
  * The plugin's options, read from its entry in `opencode.json(c)`:
- * `{ "package": "@josegalre/opencode-plugin-antigravity-acp", "options": { "command": "agy", "args": ["--sandbox"], "autoCompact": "80%", "idleTimeout": "10m", "tools": true, "toolsPromptMode": "default", "catalogLimit": 4096, "excludeTools": [], "models": "gemini" } }`.
+ * `{ "package": "@josegalre/opencode-plugin-antigravity-acp", "options": { "command": "agy", "args": ["--sandbox"], "autoCompact": "80%", "autoRetry": false, "idleTimeout": "10m", "tools": true, "toolsPromptMode": "default", "catalogLimit": 4096, "excludeTools": [], "models": "gemini" } }`.
  */
 export type AntigravityOptions = {
   /**
@@ -26,6 +26,11 @@ export type AntigravityOptions = {
    * keeps `agy`'s own threshold.
    */
   readonly autoCompact?: string;
+  /**
+   * Whether the plugin may send one `continue` in the same session after the reported terminal 404 warning.
+   * Defaults to `false`. OpenCode's own retry mechanism stays disabled.
+   */
+  readonly autoRetry: boolean;
   /**
    * How long `agy acp` stays running with no active turns before the plugin closes it, in milliseconds, and how long
    * one ACP session stays open without a turn of its own before the plugin closes that session alone (its tools
