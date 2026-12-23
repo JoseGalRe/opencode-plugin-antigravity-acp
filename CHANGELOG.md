@@ -1,5 +1,22 @@
 # opencode-plugin-antigravity-acp
 
+## 0.17.0
+
+### Minor Changes
+
+- Set `"autoRetry": true` in the plugin options to allow one visible, cancellable `continue` in the same `agy`
+  conversation when a turn ends with `agy`'s terminal `⚠ NOT_FOUND (code 404): Requested entity was not found.`
+  diagnostic. It is off by default, skips continuation after cancellations, permission refusals, or failed tool calls,
+  and never retries quota / 429 or other warnings.
+
+### Patch Changes
+
+- Turns that end with `agy`'s standalone `\n⚠ …\n` diagnostic chunk (including transient 404s and quota / 429
+  messages) and `end_turn` are now reported to OpenCode as failed turns instead of clean stops, while preserving any
+  partial answer, usage, and fork point.
+- Session prompts cancelled before dispatch (for example while waiting for a usage read or session resume) now abort
+  immediately without sending the prompt to `agy`.
+
 ## 0.16.3
 
 ### Patch Changes
