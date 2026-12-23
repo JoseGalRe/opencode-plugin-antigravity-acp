@@ -66,6 +66,24 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Turns, usage and compaction
 
+- Checked 2026-12-22 with `agy acp` 1.6.2 (`gemini-helium`, `thought_level` `low`). Neither `initialize` nor
+  `available_commands_update` advertised a way to retry a finished turn. [ACP v1](https://agentclientprotocol.com/protocol/v1/session-setup#resuming-sessions)
+  describes `session/resume` as restoring the session. After `end_turn`, sending `continue` through `session/prompt`
+  added a user message: `session/load` replayed the original prompt, the answer (`step-1`), `continue` and a second
+  answer (`step-3`).
+- In that check, asking Helium to quote `⚠ NOT_FOUND (code 404): Requested entity was not found.` produced exactly
+  that text (no surrounding newlines) in one `agent_message_chunk` with `messageId: "step-1"`, followed by `end_turn`.
+- Reported 2026-12-23 from `agy acp` 1.6.2 logs (`acp-server-.log`) and OpenCode DB across 5 hits: `agy acp` emits
+  terminal backend errors as a single `agent_message_chunk` formatted as `\n⚠ %s\n` (bare `U+26A0`, no `U+FE0F`,
+  leading and trailing `\n`) with a fresh `messageId` (`step-<N>`) right before `stopReason: "end_turn"`. Observed
+  standalone (after a tool call or at turn start) and mid-turn after prior text on an earlier `step-<N>`. Not every
+  body uses `STATUS (code NNN): …`: observed both `\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n` and
+  a quota hit `\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 45m30s.\n`.
+- In two more Helium sessions, `session/cancel` after a completed file read ended the turn `cancelled` before any
+  answer text. Sending `continue` returned the value without another tool call. In the second test, we closed the
+  session, forked it, changed the file and resumed both branches. `continue` on the original and the original prompt
+  on the fork both returned the **old** value. `session/load` showed one completed read and two user messages in
+  each branch. These observations cover cancellation only; they give no guarantee against repeated tool calls.
 - Checked 2026-12-21 with `agy acp` 1.6.1 (`gemini-4-neon`, `thought_level` `low`): `agy`'s native `invoke_subagent`
   (`TypeName: "research"`) emitted `tool_call` (`status: "in_progress"`, `kind: "other"`, `rawInput: { Prompt, Role,
   TypeName }`) and 60 ms later `tool_call_update` (`status: "completed"`, no `content` or `rawOutput`) as soon as the
@@ -338,6 +356,10 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 
 ### Testing against OpenCode
 
+- On 2026-12-22, OpenCode 2.6.6 (`run --standalone --format json`) with the built plugin and `fake-agy`'s
+  `terminal-404` kept the partial answer, emitted `step_finish` with reason `error` followed by `error` and exited 1.
+  With `autoRetry: true` it displayed the continuation notice, returned `echo: continue`, finished with `stop` and
+  exited 0. This checks the host's handling of a simulated ACP sequence.
 - Run OpenCode under `env -i` with temporary `XDG_*` directories: inherited `OPENCODE_CONFIG` and `OPENCODE_CLIENT`
   otherwise load the parent instance's configuration and plugins. Point the config at a directory holding the built
   `dist/index.js` and a `package.json` with `exports`, and set the plugin's `command` option to a script that runs

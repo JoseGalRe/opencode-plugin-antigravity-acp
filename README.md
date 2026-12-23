@@ -89,6 +89,7 @@ Every option is optional.
 | `command`         | `"agy"`     | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
 | `args`            | `[]`        | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
 | `autoCompact`     | `agy`'s     | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
+| `autoRetry`       | `false`     | [Send `continue` once](#recovering-from-a-404) after a specific terminal 404 warning                         |
 | `idleTimeout`     | `"10m"`     | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
 | `tools`           | `true`      | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
 | `toolsPromptMode` | `"default"` | [Tool guidance](#custom-instructions): `"default"`, `"append"`, `"override"` or `"off"`                      |
@@ -98,6 +99,24 @@ Every option is optional.
 | `excludeTools`    | `[]`        | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
 | `models`          | `"gemini"`  | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
 | `sidebar`         | `"session"` | When the TUI's sidebar shows your quota: in sessions that used `antigravity`, `"always"`, or `"off"`         |
+
+### Recovering from a 404
+
+When `agy` ends a turn with its standalone `\n⚠ …\n` diagnostic chunk (its own `messageId`, bare `⚠`) and
+`end_turn`, the plugin reports the error to OpenCode (including quota / 429 messages). It keeps the partial answer.
+This is a text check: it ignores a diagnostic copied from your prompt, and normal replies without `agy`'s exact
+standalone chunk shape are left alone.
+
+Set `"autoRetry": true` to allow one visible, cancellable `continue` in the same `agy` conversation for this exact
+final warning:
+
+```text
+⚠ NOT_FOUND (code 404): Requested entity was not found.
+```
+
+`continue` is a new user message in `agy` and can spend quota, reuse stale results or repeat work. A 404 can be
+permanent. The plugin skips the follow-up after a cancellation, permission refusal or failed tool call. Other
+warnings, including 429, and a second failure are reported without another attempt. OpenCode's own retries stay off.
 
 ### Custom instructions
 
@@ -159,7 +178,7 @@ accepts `true` (default note), `false` or blank text (off), or a string (replace
   (`/plan`, `/compact`) run as usual. A message that starts with a command that runs outside your turn (`/schedule`,
   `/goal`, `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) gets an error instead; write the
   request without the leading command.
-- **No automatic retries.** When a turn fails, OpenCode does not send it to `agy` again on its own.
+- **Recovery is opt-in.** OpenCode never resends your request. See [Recovering from a 404](#recovering-from-a-404).
 - **Titles stay local; compaction belongs to `agy`.** Titles come from your first message. `agy` compacts the
   conversation on its own near its threshold. When you compact an OpenCode session yourself, the plugin runs `agy`'s
   `/compact`, which spends one turn of quota; when OpenCode compacts on its own, the plugin records a note and leaves
@@ -277,7 +296,8 @@ The plugin keeps to that description:
 - `agy` keeps the agent loop: it runs its own tools, and OpenCode's tools reach it only as an MCP server that `agy`
   calls when it decides to. A tool result resumes that same ACP turn. The note on those tools goes through `agy`'s
   own system prompt extension.
-- Only your own interactive turns go to `agy`: titles and automatic compaction never reach it (a compaction you ask
+- Your input starts each interactive turn. With [`autoRetry`](#recovering-from-a-404) enabled, the plugin may send
+  one `continue` during that request. Titles and automatic compaction never reach `agy` (a compaction you ask
   for runs `agy`'s `/compact`), and subagents and background generation with an `antigravity` model are refused.
   Scheduled or automated runs cannot be told apart from yours: do not point them at an `antigravity` model.
 
@@ -307,8 +327,8 @@ before the turn finishes with `stopReason` and token usage.
 lint rule rejects network modules in `src/`); sign-in, tokens, model calls and telemetry stay inside `agy`, as when you
 use it in a terminal or in Zed. The plugin never reads `agy`'s credential files or calls its backend, names itself in
 `initialize` (`@josegalre/opencode-plugin-antigravity-acp`) rather than posing as another editor, and starts `agy` as
-`agy acp --disable-telemetry`. Only your new message goes to `agy`: OpenCode's system prompt, earlier turns and the
-summary it replays after a compaction stay in OpenCode.
+`agy acp --disable-telemetry`. The plugin sends your new message and any opted-in `continue`. OpenCode's system
+prompt, earlier turns and the summary it replays after a compaction stay in OpenCode.
 
 **Lifecycle.** On its first start the plugin asks `agy` for its models, which opens and closes an ACP session without
 prompting; the list is saved. Later starts launch nothing: `agy` starts with the first Antigravity turn, and the session

@@ -20,6 +20,13 @@ next. See [the FAQ](https://antigravity.google/docs/faq/) and [the distinction b
 gateway](https://discuss.ai.google.dev/t/208315). The plugin's interactive-only policy is intentionally narrower
 than the examples in §6.
 
+**Optional recovery (2026-12-22).** The [404 recovery option](../README.md#recovering-from-a-404) authorizes
+one literal `continue` within a user-initiated request. [ACP session resume](https://agentclientprotocol.com/protocol/v1/session-setup#resuming-sessions)
+restores the conversation; `continue` starts a new ACP turn, as [observed with Helium](verified-facts.md#turns-usage-and-compaction).
+`agy` decides how to proceed and retains control of all tool calls. This is our interpretation of §6 and the FAQ;
+neither explicitly approves this recovery mechanism. Keep it off by default, never replay the original request
+after it ran, and leave OpenCode's general retries disabled.
+
 **Tool preference.** Neither §6 nor the FAQ sets a priority between built-in tools and an MCP server. We interpret
 an advisory preference for suitable editor tools through the advertised prompt extension as supported customization,
 not approval of this specific implementation. `agy` chooses whether and how to call them, may use its own tools,

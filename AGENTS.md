@@ -37,8 +37,8 @@ sources: `docs/terms.md`.
 
 - **OpenCode's tools reach `agy` only as the `opencode` MCP server, inside `agy`'s own loop.** `agy` keeps the
   conversation and decides every call; OpenCode runs the tool under its own permissions and hands the result back.
-  Only the user's new input goes to `agy`: never OpenCode's conversation or system prompt, and OpenCode's loop never
-  drives `agy` turn by turn. What the plugin tells `agy` about the tools keeps the work with `agy`. Tools `agy` has
+  Send only the user's new input and the opted-in recovery below. OpenCode's conversation and system prompt stay
+  local. OpenCode's loop never drives `agy` turn by turn. Tool guidance keeps the work with `agy`. Tools `agy` has
   its own of are not bridged (`AGY_OWN_TOOLS`).
 - **For OpenCode only.** The plugin names no other plugin's tools (OpenChamber's or anyone's) in code or tests; what
   such a plugin needs belongs to that plugin. Leaving tools out stays generic: the `excludeTools` option
@@ -57,7 +57,8 @@ sources: `docs/terms.md`.
   - A message that starts with one of `agy`'s background commands (`BACKGROUND_COMMANDS`: `/schedule`, `/goal`,
     `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) is refused before it reaches `agy`; skills
     and other commands run within the turn and pass.
-  - OpenCode never retries an `antigravity` turn: a retry is a turn the user did not send. Sending a prompt again
+  - Keep OpenCode's `retry` hook set to `retry: false`. Only [`autoRetry`](README.md#recovering-from-a-404) authorizes one
+    literal `continue` in the same session after the reported terminal 404. Keep it off by default. Sending a prompt again
     after `agy` refused it with `-32002` `Session not found` (and the session was resumed) is not a retry: `agy` never
     ran it.
   - Not turns, and allowed: reading the quota with `agy usage --json` (no conversation, no quota spent), and a fork
