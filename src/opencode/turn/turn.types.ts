@@ -1,5 +1,5 @@
 import type { StreamPart } from '../ai-sdk/ai-sdk.types.ts';
-import type { PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
+import type { PromptResponse, SessionUpdate, ToolCallContent } from '@agentclientprotocol/sdk';
 
 /**
  * Turns one ACP turn into the stream parts of one OpenCode model call. It keeps the state a turn needs: the open
@@ -176,17 +176,25 @@ export type OpenBlock = {
  */
 export type ToolState = {
   /**
+   * The ACP ID shared by the initial call, its updates and the streamed result.
+   */
+  readonly toolCallId: string;
+  /**
    * The name sent on the call, also used on results even when the ACP update omits the name.
    */
   readonly name: string;
   /**
-   * Whether OpenCode has a matching built-in tool and the call had recognizable arguments.
+   * Whether the display adapter recognized the initial call's name and arguments.
    */
   readonly mapped: boolean;
   /**
-   * Whether its `tool-result` was already streamed, so it is never settled twice.
+   * The latest ACP content for this call. Absent until supplied; an empty array clears earlier content.
    */
-  settled: boolean;
+  content?: ToolCallContent[];
+  /**
+   * The latest raw result supplied by ACP, absent until reported. The display adapter parses it at settlement.
+   */
+  rawOutput?: unknown;
 };
 
 /**

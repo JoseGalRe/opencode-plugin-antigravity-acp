@@ -45,9 +45,8 @@ export function createTurnTranslator(
 ): TurnTranslator {
   const tools = new Map<string, ToolState>();
 
-  // `agy`'s calls to the bridge, and its calls handed over to OpenCode: OpenCode shows the tool call it runs itself, so
-  // they are not streamed.
-  const bridged = new Set<string>();
+  // Ignore later updates to bridged, handed-over and settled calls without retaining their output.
+  const ignored = new Set<string>();
 
   // Why OpenCode refused the permission for one of `agy`'s calls, by its ID, until the call settles.
   const refusals = new Map<string, string>();
@@ -103,22 +102,21 @@ export function createTurnTranslator(
   }
 
   function settle(call: ToolCallUpdate): StreamPart[] {
-    if (call.status !== 'completed' && call.status !== 'failed') {
-      return [];
-    }
-
     const tool = tools.get(call.toolCallId);
 
-    if (!tool || tool.settled) {
-      return [];
-    }
+    if (!tool) return [];
+
+    if (call.content != null) tool.content = call.content;
+    if (call.rawOutput !== undefined) tool.rawOutput = call.rawOutput;
+    if (call.status !== 'completed' && call.status !== 'failed') return [];
 
     const refusal = refusals.get(call.toolCallId);
 
-    tool.settled = true;
+    tools.delete(call.toolCallId);
+    ignored.add(call.toolCallId);
     refusals.delete(call.toolCallId);
 
-    return [displayResult(tool, call, refusal)];
+    return [displayResult(tool, call.status, refusal)];
   }
 
   return {
@@ -150,18 +148,17 @@ export function createTurnTranslator(
 
         case 'tool_call':
         case 'tool_call_update': {
-          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
-            bridged.add(update.toolCallId);
+          if (ignored.has(update.toolCallId) || isBridged(update.name)) {
+            ignored.add(update.toolCallId);
 
             return [];
           }
 
           if (tools.has(update.toolCallId)) return settle(update);
 
-          const call = displayCall(update);
-          const mapped = update.name != null && call.toolName !== update.name;
+          const { call, mapped } = displayCall(update);
 
-          tools.set(call.toolCallId, { name: call.toolName, mapped, settled: false });
+          tools.set(call.toolCallId, { toolCallId: call.toolCallId, name: call.toolName, mapped });
 
           return [...close(), call, ...settle(update)];
         }
@@ -177,14 +174,12 @@ export function createTurnTranslator(
         }
       }
     },
-    unsettled: () => {
-      return [...tools.values()].some((tool) => !tool.settled);
-    },
+    unsettled: () => tools.size > 0,
     release: () => {
       const parts: StreamPart[] = [];
 
       for (const toolCallId of tools.keys()) {
-        parts.push(...settle({ toolCallId, status: 'completed', rawOutput: STILL_RUNNING }));
+        parts.push(...settle({ toolCallId, status: 'completed', content: [], rawOutput: STILL_RUNNING }));
       }
 
       return parts;
@@ -196,9 +191,9 @@ export function createTurnTranslator(
       return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
     },
     handOver: (toolCallId) => {
-      bridged.add(toolCallId);
+      ignored.add(toolCallId);
 
-      return settle({ toolCallId, status: 'completed', rawOutput: HANDED_OVER });
+      return settle({ toolCallId, status: 'completed', content: [], rawOutput: HANDED_OVER });
     },
     park: () => {
       const usage = usageOf(undefined, contextTokens ?? 0);
@@ -220,7 +215,9 @@ export function createTurnTranslator(
       const usage = previousUsage && !counts && contextTokens === undefined ? previousUsage : usageOf(counts, contextTokens);
 
       for (const toolCallId of tools.keys()) {
-        parts.push(...settle({ toolCallId, status: 'failed', rawOutput: `Not finished: the turn ended (${stopReason}).` }));
+        parts.push(
+          ...settle({ toolCallId, status: 'failed', content: [], rawOutput: `Not finished: the turn ended (${stopReason}).` }),
+        );
       }
 
       // OpenCode reads through the end of the stream. A failed step gets its usage and fork point only from

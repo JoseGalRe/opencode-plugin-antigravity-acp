@@ -57,7 +57,7 @@ describe('agy tools in the OpenCode stream', () => {
       toolCallId: 'read',
       name: 'read_file',
       title: 'Read',
-      rawInput: { Path: '/a', StartLine: 8, EndLine: 3, ByteOffset: 30 },
+      rawInput: { Path: '/a', StartLine: 8, ByteOffset: 30 },
     } as const;
 
     const parts = [
@@ -66,8 +66,8 @@ describe('agy tools in the OpenCode stream', () => {
     ];
 
     expect(parts).toMatchObject([
-      { type: 'tool-call', toolName: 'read', providerExecuted: true },
-      { type: 'tool-result', toolName: 'read', result: { type: 'text', value: 'text' } },
+      { type: 'tool-call', toolName: 'antigravity.read', providerExecuted: true },
+      { type: 'tool-result', toolName: 'antigravity.read', result: { type: 'text', value: 'text' } },
     ]);
     expect(parts[0]?.type === 'tool-call' && JSON.parse(parts[0].input)).toEqual({ path: '/a', offset: 8, ByteOffset: 30 });
   });
@@ -82,11 +82,19 @@ describe('agy tools in the OpenCode stream', () => {
       title: 'Server',
       rawInput: { CommandLine: 'pnpm dev', IsDaemon: true },
       status: 'in_progress',
+      content: [{ type: 'terminal', terminalId: 'server' }],
     });
 
     const released = turn.release();
 
-    expect(released).toMatchObject([{ toolName: 'shell', toolCallId: 'daemon', result: { type: 'text' }, isError: false }]);
+    expect(released).toMatchObject([
+      {
+        toolName: 'shell',
+        toolCallId: 'daemon',
+        result: { type: 'text', value: expect.stringContaining('Still running') },
+        isError: false,
+      },
+    ]);
     expect(turn.update({ sessionUpdate: 'tool_call_update', toolCallId: 'daemon', status: 'completed' })).toEqual([]);
   });
 
@@ -131,11 +139,17 @@ describe('agy tools in the OpenCode stream', () => {
   });
 
   it.each([
-    ['read_file', { Path: '/a' }, 'read', { path: '/a' }],
-    ['read_file', { Path: '/a', EndLine: 4 }, 'read', { path: '/a', limit: 4 }],
-    ['read_file', { Path: '/a', StartLine: 3, EndLine: 6 }, 'read', { path: '/a', offset: 3, limit: 4 }],
+    ['read_file', { Path: '/a' }, 'antigravity.read', { path: '/a' }],
+    ['read_file', { Path: '/a', EndLine: 4 }, 'antigravity.read', { path: '/a', limit: 4 }],
+    ['read_file', { Path: '/a', StartLine: 3, EndLine: 6 }, 'antigravity.read', { path: '/a', offset: 3, limit: 4 }],
+    ['read_file', { Path: '/a', StartLine: 8, EndLine: 8 }, 'antigravity.read', { path: '/a', offset: 8, limit: 1 }],
     ['write_file', { Path: '/a', Content: 'a\nb\n' }, 'write', { path: '/a', content: 'a\nb\n' }],
-    ['edit_file', { Path: '/a', Target: 'a', Replacement: '' }, 'edit', { path: '/a', oldString: 'a', newString: '' }],
+    [
+      'edit_file',
+      { Path: '/a', Target: 'a', Replacement: '' },
+      'antigravity.edit',
+      { path: '/a', oldString: 'a', newString: '' },
+    ],
     [
       'edit_file',
       {
@@ -145,7 +159,7 @@ describe('agy tools in the OpenCode stream', () => {
           { Target: 'c', Replacement: 'd' },
         ],
       },
-      'edit',
+      'antigravity.edit',
       {
         path: '/a',
         edits: [
@@ -189,7 +203,7 @@ describe('agy tools in the OpenCode stream', () => {
     });
 
     expect(parts[1]).toMatchObject({
-      toolName: 'edit',
+      toolName: 'antigravity.edit',
       result: { type: 'text', value: '--- /a\n+++ /a\n@@ -2,1 +2,1 @@\n-a\n+b\n' },
     });
   });
@@ -217,6 +231,7 @@ describe('agy tools in the OpenCode stream', () => {
     ['edit_file', { Path: '/a', Edits: [] }],
     ['edit_file', { Path: '/a', Target: 'a' }],
     ['read_file', { Path: false }],
+    ['read_file', { Path: '/a', StartLine: 8, EndLine: 3, ByteOffset: 30 }],
     ['update_steps', { steps: [{ title: 'A', status: 'unknown' }] }],
     ['manage_task', { Action: 'view', TaskId: 'abc' }],
   ] as const)('preserves unrecognized %s calls', (name, rawInput) => {

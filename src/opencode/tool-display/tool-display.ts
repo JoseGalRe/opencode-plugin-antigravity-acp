@@ -5,8 +5,14 @@ import { PROVIDER_ID } from '../models/models.types.ts';
 
 import type { StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { ToolState } from '../turn/turn.types.ts';
-import type { ToolDisplay } from './tool-display.types.ts';
+import type { DisplayedCall, ToolDisplay } from './tool-display.types.ts';
 import type { ToolCallContent, ToolCallUpdate } from '@agentclientprotocol/sdk';
+
+/**
+ * OpenCode 2.6.7's built-in read and edit rows hide provider output. Namespaced calls stay expandable.
+ */
+const EDIT_NAME = `${PROVIDER_ID}.edit`;
+const READ_NAME = `${PROVIDER_ID}.read`;
 
 const COMMAND = z.looseObject({
   CommandLine: z.string().min(1),
@@ -53,24 +59,29 @@ const STEPS = z.object({
 /**
  * Translates only known `agy` calls with matching arguments. The bridge and permission checks use the original call.
  *
- * @param call The first ACP event for this tool ID.
+ * @param update The first ACP event for this tool ID.
  *
- * @returns A provider-executed call with the client-facing tool name and arguments.
+ * @returns The provider-executed call and whether it uses a recognized mapping.
  */
-export function displayCall(call: ToolCallUpdate): Extract<StreamPart, { type: 'tool-call' }> {
-  const { name, input } = toolInput(call);
+export function displayCall(update: ToolCallUpdate): DisplayedCall {
+  const mapped = mappedInput(update);
+
+  const { name, input } = mapped ?? originalInput(update);
 
   return {
-    type: 'tool-call',
-    toolCallId: call.toolCallId,
-    toolName: name,
-    input: JSON.stringify(input),
-    providerExecuted: true,
-    dynamic: true,
+    mapped: mapped !== undefined,
+    call: {
+      type: 'tool-call',
+      toolCallId: update.toolCallId,
+      toolName: name,
+      input: JSON.stringify(input),
+      providerExecuted: true,
+      dynamic: true,
+    },
   };
 }
 
-function toolInput(call: ToolCallUpdate): ToolDisplay {
+function mappedInput(call: ToolCallUpdate): ToolDisplay | undefined {
   const { rawInput } = call;
 
   switch (call.name) {
@@ -92,9 +103,12 @@ function toolInput(call: ToolCallUpdate): ToolDisplay {
       const { Path, StartLine, EndLine, ...options } = parsed.data;
 
       const start = StartLine ?? 1;
-      const limit = EndLine !== undefined && EndLine >= start ? EndLine - start + 1 : undefined;
 
-      return { name: 'read', input: { ...options, path: Path, offset: StartLine, limit } };
+      if (EndLine !== undefined && EndLine < start) break;
+
+      const limit = EndLine === undefined ? undefined : EndLine - start + 1;
+
+      return { name: READ_NAME, input: { ...options, path: Path, offset: StartLine, limit } };
     }
 
     case 'write_file': {
@@ -116,7 +130,7 @@ function toolInput(call: ToolCallUpdate): ToolDisplay {
 
       const change = Edits ? { edits: Edits } : CHANGE.safeParse(rawInput).data;
 
-      if (change) return { name: 'edit', input: { path: Path, ...change } };
+      if (change) return { name: EDIT_NAME, input: { path: Path, ...change } };
 
       break;
     }
@@ -134,6 +148,12 @@ function toolInput(call: ToolCallUpdate): ToolDisplay {
       return { name: 'todowrite', input: { todos } };
     }
   }
+
+  return undefined;
+}
+
+function originalInput(call: ToolCallUpdate): ToolDisplay {
+  const { rawInput } = call;
 
   const name = call.name ?? call.kind ?? 'tool';
   const title = call.title ?? name;
@@ -154,22 +174,26 @@ function toolInput(call: ToolCallUpdate): ToolDisplay {
 /**
  * Builds the final provider result. OpenCode serializes an untyped object as JSON, even for built-in tools.
  *
- * @param tool The presentation chosen when the call started.
- * @param call The terminal ACP update or the translator's settlement of a pending call.
+ * @param tool The original presentation and the latest ACP result fields for this ID.
+ * @param status The terminal ACP status or the translator's settlement of a pending call.
  * @param refusal OpenCode's reason for refusing a failed call, when available.
  *
  * @returns One result paired with the original streamed call.
  */
-export function displayResult(tool: ToolState, call: ToolCallUpdate, refusal?: string): StreamPart {
-  const isError = call.status === 'failed';
-  const command = tool.mapped && tool.name === 'shell' ? COMMAND_RESULT.safeParse(call.rawOutput).data : undefined;
-  const output = command ? shellOutput(command.output, command.exit_code) : outputOf(call, tool.mapped && tool.name === 'edit');
+export function displayResult(tool: ToolState, status: 'completed' | 'failed', refusal?: string): StreamPart {
+  const isError = status === 'failed';
+  const command = tool.mapped && tool.name === 'shell' ? COMMAND_RESULT.safeParse(tool.rawOutput).data : undefined;
+
+  const output = command
+    ? shellOutput(command.output, command.exit_code)
+    : outputOf(tool, tool.mapped && tool.name === EDIT_NAME);
+
   const value =
     isError && refusal !== undefined ? `OpenCode refused this call: ${refusal}${output ? `\n\n${output}` : ''}` : output;
 
   return {
     type: 'tool-result',
-    toolCallId: call.toolCallId,
+    toolCallId: tool.toolCallId,
     toolName: tool.name,
     result: tool.mapped ? { type: isError ? 'error' : 'text', value } : { output: value },
     ...(command && { providerMetadata: { [PROVIDER_ID]: { exit: command.exit_code } } }),
@@ -192,7 +216,7 @@ function shellOutput(output: string, exit: number): string {
   return exit === 0 ? text : header + (text ? `\n\n${text}` : '');
 }
 
-function outputOf(call: ToolCallUpdate, showChanges: boolean): string {
+function outputOf(call: ToolState, showChanges: boolean): string {
   const output = (call.content ?? []).map((item) => describeContent(item, showChanges)).filter(Boolean);
 
   if (output.length > 0) {
@@ -214,6 +238,7 @@ function describeContent(content: ToolCallContent, showChanges: boolean): string
 
     case 'diff': {
       const { oldText, newText, path } = content;
+
       const summary = `${oldText == null ? 'Created' : 'Edited'} ${path}`;
 
       if (!showChanges || oldText == null || oldText === newText || oldText.length + newText.length > 256_000) {
