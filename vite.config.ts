@@ -47,6 +47,7 @@ function restrictedImports(modules: readonly string[]): ['error', { paths: Array
  */
 const BUNDLED_LICENSES = [
   ['@agentclientprotocol/sdk', 'https://github.com/agentclientprotocol/typescript-sdk'],
+  ['diff', 'https://github.com/kpdecker/jsdiff'],
   ['zod', 'https://github.com/colinhacks/zod'],
 ].map(([name, url]) => `Includes ${name} (${url}):\n${readFileSync(`node_modules/${name}/LICENSE`, 'utf8').trimEnd()}`);
 

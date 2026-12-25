@@ -30,6 +30,9 @@ importers:
       cspell:
         specifier: 10.7.0
         version: 10.7.0
+      diff:
+        specifier: 9.0.0
+        version: 9.0.0
       solid-js:
         specifier: 1.9.21
         version: 1.9.21

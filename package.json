@@ -55,6 +55,7 @@
     "@types/node": "26.6.12",
     "@vitest/coverage-v8": "5.1.2",
     "cspell": "10.7.0",
+    "diff": "9.0.0",
     "solid-js": "1.9.21",
     "vite-plus": "1.10.0",
     "zod": "4.6.7"

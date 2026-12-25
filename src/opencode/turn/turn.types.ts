@@ -176,23 +176,18 @@ export type OpenBlock = {
  */
 export type ToolState = {
   /**
-   * The tool name streamed to OpenCode, from the ACP tool kind (`execute`, `edit`).
+   * The name sent on the call, also used on results even when the ACP update omits the name.
    */
-  name: string;
+  readonly name: string;
   /**
-   * The latest human-readable title `agy` gave the call (`Run ls`).
+   * Whether OpenCode has a matching built-in tool and the call had recognizable arguments.
    */
-  title: string;
+  readonly mapped: boolean;
   /**
    * Whether its `tool-result` was already streamed, so it is never settled twice.
    */
   settled: boolean;
 };
-
-/**
- * The result of a provider-executed tool call, as the AI SDK `tool-result` part carries it.
- */
-export type ToolResult = Extract<StreamPart, { type: 'tool-result' }>['result'];
 
 /**
  * The token usage of the AI SDK `finish` part, the shape OpenCode records per message.
