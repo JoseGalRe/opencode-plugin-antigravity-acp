@@ -1,5 +1,18 @@
 # opencode-plugin-antigravity-acp
 
+## 0.18.0
+
+### Minor Changes
+
+- OpenCode now shows `agy` commands, file writes and task updates as `shell`, `write` and `todowrite`. Expand
+  `antigravity.read` and `antigravity.edit` in the TUI to inspect file contents and replacements. Edits include a
+  unified patch when both file versions are available and the change fits the preview limits. `agy` still runs each
+  tool. Thanks to [@JosueGalRe](https://github.com/JosueGalRe) for [#4](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/4).
+
+### Patch Changes
+
+- Tool results now retain output and command exit codes when `agy` sends them before the final status update.
+
 ## 0.17.0
 
 ### Minor Changes
