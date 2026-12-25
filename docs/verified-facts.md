@@ -361,14 +361,24 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   32 completed commands had nonzero exits. `edit_file` supplied either `Target` and `Replacement` or an array of
   `Edits`. All 30 edits and 20 writes had ACP `diff` content. Replay shows final states, not live output timing.
 - With OpenCode 2.6.7 `run --standalone --format json` and a local `fake-agy` fixture, seven calls using the
-  names `shell`, `read`, `write`, `edit` and `todowrite` were stored once each with `executed: true`. The shell
-  and write inputs would have created files if run locally; neither did. A `tool-result` with `{ type: "text",
-  value }` stored the text verbatim; `{ output }` stored a JSON string. `{ type: "error", value }` supplied the
-  error message. A `tool-result`'s `providerMetadata.antigravity.exit` reached the tool's `native.exit` and the
-  CLI's `metadata.providerResult.state.exit`. It did not populate `state.metadata`.
-- OpenChamber 2.9.1 (`aa45f5e7b1`): mounting `ToolPart` in a DOM test with those seven stored calls showed the
-  command, output, refusal, file paths, write preview, edit patch as text and task progress. The edit renderer's
-  diff statistics require `state.metadata.files` or a metadata patch.
+  names `shell`, `antigravity.read`, `write`, `antigravity.edit` and `todowrite` were stored once each with
+  `executed: true`. The shell and write inputs would have created files if run locally; neither did.
+  A `tool-result` with `{ type: "text", value }` stored the text verbatim; `{ output }` stored a JSON string.
+  `{ type: "error", value }` supplied the error message. A `tool-result`'s `providerMetadata.antigravity.exit`
+  reached the tool's `native.exit` and the CLI's `metadata.providerResult.state.exit`. It did not populate
+  `state.metadata`.
+- Splitting the fixture's read content, command `rawOutput` (exit 7) and edit `diff` from the final status updates
+  produced the same seven stored tools after accounting for timestamps and temporary directories. This tests
+  partial ACP updates; the order of events during a live `agy` turn remains unverified.
+- OpenCode 2.6.7 TUI (`--standalone --session`): with plugin 0.17.0, clicking `read_file` showed the lines read
+  and clicking `edit_file` showed the requested replacements. The built-in `read` and `edit` rows hid those
+  details, even at high verbosity with grouping off. Clicking `antigravity.read` and `antigravity.edit` showed
+  the lines, replacements and unified patch with both fixtures. Shell output, nonzero exits, refusals, numbered
+  write previews, todos and the Antigravity quota sidebar were visible.
+- OpenChamber 2.9.1 (`aa45f5e7b1`): mounting `ToolPart` in a DOM test with both sets of stored calls showed the
+  command, output, refusal, write preview and task progress. `antigravity.read` and `antigravity.edit` used the
+  Read File and Edit File rows with the line range, contents and unified patch. Diff statistics require
+  `state.metadata.files` or a metadata patch.
 
 ### Testing against OpenCode
 

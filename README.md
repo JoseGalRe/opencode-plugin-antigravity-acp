@@ -154,9 +154,11 @@ accepts `true` (default note), `false` or blank text (off), or a string (replace
   the live settings before applying a variant. If a saved choice is unavailable, the model keeps its current level.
 - **One `agy` conversation per OpenCode session.** `agy` keeps the conversation; each of your messages is one turn.
   Its thoughts stream as reasoning and its text as the answer.
-- **`agy` runs its own tools.** OpenCode shows recognized calls as `shell`, `read`, `write`, `edit` or `todowrite`
-  without running them again. Edit results include a unified patch when `agy` supplies both file versions and the
-  change fits the preview limits. Other calls keep their ACP names. When `agy` asks permission, OpenCode's
+- **`agy` runs its own tools.** OpenCode shows recognized calls as `shell`, `write`, `todowrite`, `antigravity.read`
+  or `antigravity.edit` without running them again. The `antigravity.` prefix keeps reads and edits expandable in
+  the OpenCode TUI. Click a row to see the lines read or the requested replacements. Edit results include a unified
+  patch when `agy` supplies both file versions and the change fits the preview limits. Other calls keep their ACP
+  names. When `agy` asks permission, OpenCode's
   [permission rules](https://opencode.ai/docs/permissions/) decide: commands as `shell`, edits as `edit`, reads as
   `read`, searches as `grep`, fetches as `webfetch`, anything else as `antigravity`. With no matching rule OpenCode
   asks you. The plugin answers only for the current call. If `agy` offers only a permanent decision, the request
@@ -370,5 +372,5 @@ Further reading: [AGENTS.md](AGENTS.md) for the rules and code conventions,
 
 ## License
 
-[MIT](LICENSE). The published file bundles `@agentclientprotocol/sdk` (Apache-2.0) and `zod` (MIT); their licenses are
-in its header.
+[MIT](LICENSE). The published file bundles `@agentclientprotocol/sdk` (Apache-2.0), `diff@9.0.0` (BSD-3-Clause)
+and `zod` (MIT); their licenses are in its header.
