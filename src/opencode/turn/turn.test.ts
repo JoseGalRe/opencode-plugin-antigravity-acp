@@ -107,14 +107,14 @@ describe('createTurnTranslator', () => {
     ).toEqual([]);
   });
 
-  it('gives agy’s file tools a path and keeps a path or description of their own', () => {
+  it('gives unknown file tools a path and keeps a path or description of their own', () => {
     const translator = createTurnTranslator();
 
     const file = translator.update({
       sessionUpdate: 'tool_call',
       toolCallId: 'f1',
       title: 'File Repos/app/src/a.ts',
-      name: 'edit_file',
+      name: 'custom_edit',
       rawInput: { Path: '/home/me/Repos/app/src/a.ts', Target: 'a', Replacement: 'b' },
     });
 

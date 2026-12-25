@@ -1,16 +1,10 @@
 import { PROVIDER_ID } from '../models/models.types.ts';
+import { displayCall, displayResult } from '../tool-display/tool-display.ts';
 
 import type { FinishReason, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { AgyTurnRef } from '../sessions/sessions.types.ts';
-import type { BlockKind, FinishUsage, OpenBlock, ToolResult, ToolState, TurnTranslator, TurnUsage } from './turn.types.ts';
-import type {
-  PromptResponse,
-  SessionUpdate,
-  StopReason,
-  ToolCall,
-  ToolCallContent,
-  ToolCallUpdate,
-} from '@agentclientprotocol/sdk';
+import type { BlockKind, FinishUsage, OpenBlock, ToolState, TurnTranslator, TurnUsage } from './turn.types.ts';
+import type { PromptResponse, SessionUpdate, StopReason, ToolCallUpdate } from '@agentclientprotocol/sdk';
 
 const FINISH_REASONS: Readonly<Record<StopReason, FinishReason['unified']>> = {
   end_turn: 'stop',
@@ -51,9 +45,8 @@ export function createTurnTranslator(
 ): TurnTranslator {
   const tools = new Map<string, ToolState>();
 
-  // `agy`'s calls to the bridge, and its calls handed over to OpenCode: OpenCode shows the tool call it runs itself, so
-  // they are not streamed.
-  const bridged = new Set<string>();
+  // Ignore later updates to bridged, handed-over and settled calls without retaining their output.
+  const ignored = new Set<string>();
 
   // Why OpenCode refused the permission for one of `agy`'s calls, by its ID, until the call settles.
   const refusals = new Map<string, string>();
@@ -108,54 +101,22 @@ export function createTurnTranslator(
     return parts;
   }
 
-  function toolCall(call: ToolCall | ToolCallUpdate): StreamPart[] {
-    const name = call.name ?? call.kind ?? 'tool';
-    const title = call.title ?? name;
+  function settle(call: ToolCallUpdate): StreamPart[] {
+    const tool = tools.get(call.toolCallId);
 
-    tools.set(call.toolCallId, { name, title, settled: false });
+    if (!tool) return [];
 
-    return [
-      ...close(),
-      {
-        type: 'tool-call',
-        toolCallId: call.toolCallId,
-        toolName: name,
-        input: JSON.stringify(withSummary(toolInput(title, call.rawInput), call.title)),
-        providerExecuted: true,
-        dynamic: true,
-      },
-    ];
-  }
+    if (call.content != null) tool.content = call.content;
+    if (call.rawOutput !== undefined) tool.rawOutput = call.rawOutput;
+    if (call.status !== 'completed' && call.status !== 'failed') return [];
 
-  function toolResult(toolCallId: string, result: ToolResult, isError: boolean): StreamPart[] {
-    const tool = tools.get(toolCallId);
-
-    if (!tool || tool.settled) {
-      return [];
-    }
-
-    tool.settled = true;
-
-    return [{ type: 'tool-result', toolCallId, toolName: tool.name, result, isError, dynamic: true }];
-  }
-
-  function settle(call: ToolCall | ToolCallUpdate): StreamPart[] {
-    if (call.status !== 'completed' && call.status !== 'failed') {
-      return [];
-    }
-
-    const output = outputOf(call);
     const refusal = refusals.get(call.toolCallId);
 
+    tools.delete(call.toolCallId);
+    ignored.add(call.toolCallId);
     refusals.delete(call.toolCallId);
 
-    if (call.status === 'failed' && refusal !== undefined) {
-      const reason = `OpenCode refused this call: ${refusal}`;
-
-      return toolResult(call.toolCallId, { output: output ? `${reason}\n\n${output}` : reason }, true);
-    }
-
-    return toolResult(call.toolCallId, { output }, call.status === 'failed');
+    return [displayResult(tool, call.status, refusal)];
   }
 
   return {
@@ -185,30 +146,21 @@ export function createTurnTranslator(
           return update.content.type === 'text' ? delta('reasoning', update.content.text) : [];
         }
 
-        case 'tool_call': {
-          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
-            bridged.add(update.toolCallId);
-
-            return [];
-          }
-
-          return [...toolCall(update), ...settle(update)];
-        }
-
+        case 'tool_call':
         case 'tool_call_update': {
-          if (bridged.has(update.toolCallId) || isBridged(update.name)) {
-            bridged.add(update.toolCallId);
+          if (ignored.has(update.toolCallId) || isBridged(update.name)) {
+            ignored.add(update.toolCallId);
 
             return [];
           }
 
-          const known = tools.get(update.toolCallId);
+          if (tools.has(update.toolCallId)) return settle(update);
 
-          if (known && update.title) {
-            known.title = update.title;
-          }
+          const { call, mapped } = displayCall(update);
 
-          return [...(known ? [] : toolCall(update)), ...settle(update)];
+          tools.set(call.toolCallId, { toolCallId: call.toolCallId, name: call.toolName, mapped });
+
+          return [...close(), call, ...settle(update)];
         }
 
         case 'usage_update': {
@@ -222,14 +174,12 @@ export function createTurnTranslator(
         }
       }
     },
-    unsettled: () => {
-      return [...tools.values()].some((tool) => !tool.settled);
-    },
+    unsettled: () => tools.size > 0,
     release: () => {
       const parts: StreamPart[] = [];
 
       for (const toolCallId of tools.keys()) {
-        parts.push(...toolResult(toolCallId, { output: STILL_RUNNING }, false));
+        parts.push(...settle({ toolCallId, status: 'completed', content: [], rawOutput: STILL_RUNNING }));
       }
 
       return parts;
@@ -241,9 +191,9 @@ export function createTurnTranslator(
       return [...close(), { type: 'tool-call', toolCallId, toolName, input }];
     },
     handOver: (toolCallId) => {
-      bridged.add(toolCallId);
+      ignored.add(toolCallId);
 
-      return toolResult(toolCallId, { output: HANDED_OVER }, false);
+      return settle({ toolCallId, status: 'completed', content: [], rawOutput: HANDED_OVER });
     },
     park: () => {
       const usage = usageOf(undefined, contextTokens ?? 0);
@@ -265,7 +215,9 @@ export function createTurnTranslator(
       const usage = previousUsage && !counts && contextTokens === undefined ? previousUsage : usageOf(counts, contextTokens);
 
       for (const toolCallId of tools.keys()) {
-        parts.push(...toolResult(toolCallId, { output: `Not finished: the turn ended (${stopReason}).` }, true));
+        parts.push(
+          ...settle({ toolCallId, status: 'failed', content: [], rawOutput: `Not finished: the turn ended (${stopReason}).` }),
+        );
       }
 
       // OpenCode reads through the end of the stream. A failed step gets its usage and fork point only from
@@ -398,69 +350,4 @@ function readTurnUsage(response: PromptResponse): TurnUsage | undefined {
     cachedReadTokens: count('cachedReadTokens'),
     cachedWriteTokens: count('cachedWriteTokens'),
   };
-}
-
-function toolInput(title: string, rawInput: unknown): Record<string, unknown> {
-  if (rawInput !== null && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
-    return { title, ...rawInput };
-  }
-
-  return rawInput === undefined ? { title } : { title, input: rawInput };
-}
-
-/**
- * Adds the keys OpenCode's clients read to summarize a call they do not know: `path` from `agy`'s `Path`, otherwise
- * `description` from the call's title (for `run_command`, its command line). `agy`'s own keys stay as they are, and an
- * input that already has `path` or `description` is left alone.
- *
- * @param input The call's input, with `title`.
- * @param title The title `agy` gave the call, if any; without it no `description` is added.
- */
-function withSummary(input: Record<string, unknown>, title: string | null | undefined): Record<string, unknown> {
-  if ('path' in input || 'description' in input) {
-    return input;
-  }
-
-  const path = input['Path'];
-
-  if (typeof path === 'string') {
-    return { ...input, path };
-  }
-
-  return title ? { ...input, description: title } : input;
-}
-
-function outputOf(call: ToolCall | ToolCallUpdate): string {
-  const output = (call.content ?? []).map(describeContent).filter((text) => text.length > 0);
-
-  if (output.length > 0) {
-    return output.join('\n\n');
-  }
-
-  if (typeof call.rawOutput === 'string') {
-    return call.rawOutput;
-  }
-
-  return call.rawOutput === undefined ? '' : JSON.stringify(call.rawOutput);
-}
-
-function describeContent(content: ToolCallContent): string {
-  switch (content.type) {
-    case 'content': {
-      return content.content.type === 'text' ? content.content.text : `[${content.content.type}]`;
-    }
-
-    case 'diff': {
-      return `${content.oldText == null ? 'Created' : 'Edited'} ${content.path}`;
-    }
-
-    case 'terminal': {
-      return `[terminal ${content.terminalId}]`;
-    }
-
-    default: {
-      // A subagent session reference: nothing to show in the result.
-      return '';
-    }
-  }
 }
