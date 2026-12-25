@@ -354,6 +354,22 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   OpenCode prepares summaries in the background by default and can apply one without running `compaction` again.
   `session.inbox.enqueued` carries the resolved payload; `session.inbox.delivered` identifies it by `inboxID`.
 
+### Provider-executed tools (2026-12-25)
+
+- Replaying ten existing sessions with `agy acp` 1.6.4 (`session/load`) matched 1,188 tool IDs and names in
+  OpenCode 2.6.7. All 397 `run_command` calls had `rawInput.toolSummary` and a numeric `rawOutput.exit_code`.
+  32 completed commands had nonzero exits. `edit_file` supplied either `Target` and `Replacement` or an array of
+  `Edits`. All 30 edits and 20 writes had ACP `diff` content. Replay shows final states, not live output timing.
+- With OpenCode 2.6.7 `run --standalone --format json` and a local `fake-agy` fixture, seven calls using the
+  names `shell`, `read`, `write`, `edit` and `todowrite` were stored once each with `executed: true`. The shell
+  and write inputs would have created files if run locally; neither did. A `tool-result` with `{ type: "text",
+  value }` stored the text verbatim; `{ output }` stored a JSON string. `{ type: "error", value }` supplied the
+  error message. A `tool-result`'s `providerMetadata.antigravity.exit` reached the tool's `native.exit` and the
+  CLI's `metadata.providerResult.state.exit`. It did not populate `state.metadata`.
+- OpenChamber 2.9.1 (`aa45f5e7b1`): mounting `ToolPart` in a DOM test with those seven stored calls showed the
+  command, output, refusal, file paths, write preview, edit patch as text and task progress. The edit renderer's
+  diff statistics require `state.metadata.files` or a metadata patch.
+
 ### Testing against OpenCode
 
 - On 2026-12-22, OpenCode 2.6.6 (`run --standalone --format json`) with the built plugin and `fake-agy`'s
