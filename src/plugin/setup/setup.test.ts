@@ -116,6 +116,7 @@ type Harness = {
     language?: ((input: AISDKHooks['language']) => void) | undefined;
   };
   sessionHooks: {
+    'context'?: ((event: SessionHooks['context']) => Promise<void> | void) | undefined;
     'model.request'?: ((event: SessionHooks['model.request']) => Promise<void> | void) | undefined;
     'title'?: ((event: SessionHooks['title']) => Promise<void> | void) | undefined;
     'compaction'?: ((event: SessionHooks['compaction']) => Promise<void> | void) | undefined;
@@ -1706,5 +1707,31 @@ describe('setup', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the session title from agy'), expect.any(Error));
+  });
+
+  it('drops OpenCode system and instruction notices in the context hook before doStream', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const user = { role: 'user', content: [{ type: 'text', text: 'hello' }] };
+    const assistant = { role: 'assistant', content: [] };
+    const tool = { role: 'tool', content: [] };
+    const systemNotice = { role: 'system', content: [{ type: 'text', text: 'The instructions changed:\n...' }] };
+
+    const instructionNotice = {
+      role: 'user',
+      metadata: { instruction: { paths: ['/repo/sub/AGENTS.md'] } },
+      content: [{ type: 'text', text: 'Instructions from: /repo/sub/AGENTS.md' }],
+    };
+
+    const event = {
+      sessionID: 'ses_context',
+      messages: [user, assistant, tool, systemNotice, instructionNotice],
+    } as unknown as SessionHooks['context'];
+
+    await harness.sessionHooks.context?.(event);
+
+    expect(event.messages).toEqual([user, assistant, tool]);
   });
 });

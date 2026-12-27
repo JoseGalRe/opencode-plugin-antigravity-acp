@@ -17,6 +17,7 @@ import {
 } from '../../opencode/models/models.ts';
 import { PROVIDER_ID } from '../../opencode/models/models.types.ts';
 import { answerPermission, permissionCheckFor, refusalReason } from '../../opencode/permission/permission.ts';
+import { isConversationMessage } from '../../opencode/prompt/prompt.ts';
 import {
   forkPoint,
   forksWholeConversation,
@@ -743,6 +744,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     await context.provider.transform(transform);
     await context.aisdk.hook('sdk', sdkCallback, HOOK_OPTIONS);
     await context.aisdk.hook('language', languageCallback, HOOK_OPTIONS);
+    await context.session.hook('context', contextCallback, HOOK_OPTIONS);
     await context.session.hook('model.request', modelRequestCallback, HOOK_OPTIONS);
     await context.session.hook('title', titleCallback, HOOK_OPTIONS);
     await context.session.hook('compaction', compactionCallback, HOOK_OPTIONS);
@@ -795,6 +797,12 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     await Promise.all(rewinds.values());
     await Promise.all([savingSessions, lease.release(), attachments.dispose(), usage?.dispose()]);
   };
+}
+
+function contextCallback(event: SessionHooks['context']): void {
+  // Keep OpenCode's mid-conversation system and instruction notices local so they neither reach agy as user text nor
+  // cancel a turn parked on a tool.
+  event.messages = event.messages.filter(isConversationMessage);
 }
 
 function retryCallback(event: SessionHooks['retry']): void {

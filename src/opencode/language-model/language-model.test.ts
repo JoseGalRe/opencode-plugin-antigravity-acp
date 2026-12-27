@@ -1141,6 +1141,45 @@ describe("agy's questions", () => {
     expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
   });
 
+  it('resumes a parked question when OpenCode appends a <system-update> notice after the tool result', async () => {
+    const asking = askingModel();
+    const first = ask('ask-question', 'ses_ask_update');
+    const parked = await collect((await asking.doStream(first)).stream);
+    const question = bridgedCall(parked);
+
+    const answered = answerQuestion(
+      first,
+      String(question?.toolCallId),
+      {
+        type: 'text',
+        value:
+          'User has answered your questions: "Pick a letter"="B", "Pick colors"="Green". You can now continue with the user\'s answers in mind.',
+      },
+      'ses_ask_update',
+    );
+
+    const withSystemUpdate: CallOptions = {
+      ...answered,
+      prompt: [
+        ...answered.prompt,
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: '<system-update>\nThe instructions changed:\nInstructions from: /repo/AGENTS.md\n# Updated\n\n</system-update>',
+            },
+          ],
+        },
+      ],
+    };
+
+    const resumed = await collect((await asking.doStream(withSystemUpdate)).stream);
+
+    expect(text(resumed)).toBe('answer: {"action":"accept","content":{"q1":"2","q2":["2"]}}');
+    expect(resumed.at(-1)).toMatchObject({ type: 'finish', finishReason: { unified: 'stop' } });
+  });
+
   it.each([
     ['Unanswered', '{"action":"decline"}'],
     ['11', '{"action":"cancel"}'],
