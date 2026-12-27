@@ -52,7 +52,10 @@ this user can connect, and it is never inherited by `agy`'s other children. The 
    unbounded wait held the bridged call until `agy` cut it at 3 minutes (see `docs/verified-facts.md`).
 4. The next `doStream` whose prompt ends with those `tool-result`s answers the MCP calls (a call of that step with no
    result is answered with an error) and streams the rest of the turn, starting with the updates buffered while
-   parked.
+   parked. OpenCode's mid-session harness notices (`role: "system"` updates such as an edited `AGENTS.md` and
+   subdirectory `metadata.instruction.paths` notices) are dropped in the `context` hook, and `<system-update>` blocks
+   are also skipped by `toAcpPrompt`, so they neither reach `agy` nor look like new user input that would cancel the
+   parked turn.
 
 ## What `agy` is told about the tools (the mixed mode, decided 2026-12-05)
 
