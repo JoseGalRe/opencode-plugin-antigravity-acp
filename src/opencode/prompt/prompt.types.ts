@@ -78,6 +78,21 @@ export type HeldFile = {
 };
 
 /**
+ * One message of OpenCode's `context` hook (`event.messages`), as much of it as telling conversation messages from
+ * OpenCode's own harness notices needs.
+ */
+export type ContextMessage = {
+  /**
+   * The message's role (`system`, `user`, `assistant`, `tool`).
+   */
+  readonly role: string;
+  /**
+   * The stored session message's metadata, for reading only; `undefined` when none was recorded.
+   */
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+};
+
+/**
  * Reads the audio and video files of the user's message being answered, as OpenCode stored them. Called at most once
  * per prompt, and only when OpenCode refused one of them.
  *

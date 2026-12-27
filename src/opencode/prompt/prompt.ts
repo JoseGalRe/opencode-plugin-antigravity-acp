@@ -2,7 +2,7 @@ import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
-import type { EmbedsMedia, FilePart, HeldFile, HeldFiles, StageFile } from './prompt.types.ts';
+import type { ContextMessage, EmbedsMedia, FilePart, HeldFile, HeldFiles, StageFile } from './prompt.types.ts';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 
 /**
@@ -11,6 +11,16 @@ import type { ContentBlock } from '@agentclientprotocol/sdk';
 const CHECKPOINT = {
   OPEN: '<conversation-checkpoint>',
   CLOSE: '</conversation-checkpoint>',
+};
+
+/**
+ * The tags OpenCode's AI SDK adapter wraps mid-conversation `system` messages in when passing them as `user` messages
+ * to `doStream` (OpenCode 2.6.7): harness updates (edited `AGENTS.md`, date changes, catalog or skill updates), not
+ * user input.
+ */
+const SYSTEM_UPDATE = {
+  OPEN: '<system-update>',
+  CLOSE: '</system-update>',
 };
 
 /**
@@ -50,8 +60,9 @@ const NO_HELD_FILES: HeldFiles = () => Promise.resolve([]);
 /**
  * Converts the new user input of an OpenCode prompt into ACP content blocks. `agy` keeps the conversation itself,
  * so only the user messages after the last assistant message are sent: earlier turns, OpenCode's system prompt and
- * its tool definitions are not. Neither is the `<conversation-checkpoint>` OpenCode replays after a compaction: the
- * compacted context lives in `agy`'s session.
+ * its tool definitions are not. Neither are the `<conversation-checkpoint>` OpenCode replays after a compaction nor
+ * the `<system-update>` blocks its AI SDK adapter emits for mid-conversation harness updates: the compacted context
+ * lives in `agy`'s session and OpenCode's system prompt stays local.
  *
  * Text and images are sent in the prompt, and so are audio, video and PDF files up to 20 MB when `agy` takes them
  * (agy 1.5.27), which its model then reads itself. Any other file is written with `stageFile` and sent as a
@@ -122,6 +133,10 @@ export async function toAcpPrompt(
         continue;
       }
 
+      if (part.type === 'text' && isSystemUpdate(part.text)) {
+        continue;
+      }
+
       if (part.type === 'text') {
         const file = await refusedFile(part.text);
 
@@ -172,6 +187,32 @@ export function hasCheckpoint(prompt: readonly PromptMessage[]): boolean {
       message.content.some((part) => part.type === 'text' && part.text.trimStart().startsWith(CHECKPOINT.OPEN))
     );
   });
+}
+
+/**
+ * Whether a message in OpenCode's `context` hook belongs to the conversation rather than OpenCode's own harness:
+ * leaves out mid-conversation `system` messages (edited `AGENTS.md`, date changes, catalog or skill updates, which
+ * OpenCode's AI SDK adapter otherwise wraps in `<system-update>` as a `user` message) and instruction-file notices
+ * (`metadata.instruction.paths`, injected when a tool reads under a directory with its own `AGENTS.md`).
+ *
+ * @param message A message from `event.messages` in OpenCode's `context` hook.
+ *
+ * @returns `true` to keep the message for `doStream`; `false` to drop it as a local OpenCode harness notice.
+ */
+export function isConversationMessage(message: ContextMessage): boolean {
+  if (message.role === 'system') {
+    return false;
+  }
+
+  const instruction = message.role === 'user' ? message.metadata?.instruction : undefined;
+
+  return !(typeof instruction === 'object' && instruction !== null && Array.isArray(Reflect.get(instruction, 'paths')));
+}
+
+function isSystemUpdate(text: string): boolean {
+  const trimmed = text.trim();
+
+  return trimmed.startsWith(SYSTEM_UPDATE.OPEN) && trimmed.endsWith(SYSTEM_UPDATE.CLOSE);
 }
 
 function isMedia(mediaType: string): boolean {

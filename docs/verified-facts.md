@@ -293,6 +293,15 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   same commit; seen in that record).
 - A `context` hook scoped to `{ providerID: 'antigravity' }` removes tools from `event.tools` before they reach
   `doStream`, for that provider only (2.4.3, 2026-12-03; still so in 2.4.5). It does not reach Code Mode.
+- Checked 2026-12-27 with OpenCode 2.6.7 (`run --standalone`): when an instruction file (`AGENTS.md`), skill list,
+  catalog, date or dynamic context changes mid-session (including while a turn is parked on a tool), OpenCode stores a
+  `system` message (`metadata.notice: "instructions"`). In `SessionHooks['context']` it appears in `event.messages`
+  with `role: "system"`; OpenCode's AI SDK adapter converts any surviving `role: "system"` message into a
+  `role: "user"` message wrapped in `<system-update>\n…\n</system-update>` for `doStream`. Reading a file under a
+  subdirectory with its own `AGENTS.md` emits a `synthetic` message that appears in `context` with `role: "user"` and
+  `metadata: { instruction: { paths: […] } }` (and as plain `role: "user"` text without metadata in `doStream`).
+  Filtering `event.messages` in a `context` hook scoped to `{ providerID: 'antigravity' }` removes both before
+  `doStream` without altering stored session history.
 - Permission actions are V2 names: commands are `shell` (V1's `bash`). A rule with no match means `ask`; a `deny`
   rule rejects `ctx.permission.assert` even under `opencode run --auto`.
 
@@ -382,6 +391,12 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 
 ### Testing against OpenCode
 
+- On 2026-12-27, OpenCode 2.6.7 (`run --standalone --auto --format json`) with the built plugin and `fake-agy`'s
+  `use-opencode:execute {"code":"return 40 + 2"}` while editing `AGENTS.md` (with an updated mtime) during the
+  initial `session/prompt`: OpenCode persisted a `system` message (`metadata.notice: "instructions"`,
+  `The instructions changed: Instructions from: …/AGENTS.md`) between the `tool-calls` assistant step and the next
+  step; the plugin kept it out of `doStream`, resumed the parked turn, returned `tool result: 42` with `stop` and
+  exited 0.
 - On 2026-12-22, OpenCode 2.6.6 (`run --standalone --format json`) with the built plugin and `fake-agy`'s
   `terminal-404` kept the partial answer, emitted `step_finish` with reason `error` followed by `error` and exited 1.
   With `autoRetry: true` it displayed the continuation notice, returned `echo: continue`, finished with `stop` and

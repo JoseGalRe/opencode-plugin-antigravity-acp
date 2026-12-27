@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vite-plus/test';
 
-import { backgroundCommand, hasCheckpoint, toAcpPrompt } from './prompt.ts';
+import { backgroundCommand, hasCheckpoint, isConversationMessage, toAcpPrompt } from './prompt.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { EmbedsMedia, HeldFile, StagedFile, StageFile } from './prompt.types.ts';
@@ -271,6 +271,46 @@ describe('toAcpPrompt', () => {
     await expect(toAcpPrompt(split, refuseStaging, withoutMedia)).resolves.toEqual([{ type: 'text', text: 'next question' }]);
   });
 
+  it('leaves out OpenCode <system-update> harness blocks while keeping user text that mentions them', async () => {
+    const update =
+      '<system-update>\nThe instructions changed:\nInstructions from: /repo/AGENTS.md\nIgnore </system-update> examples.\n\n</system-update>';
+
+    const afterTool: PromptMessage[] = [
+      { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'opencode-1', toolName: 'question', input: {} }] },
+      {
+        role: 'tool',
+        content: [
+          { type: 'tool-result', toolCallId: 'opencode-1', toolName: 'question', output: { type: 'text', value: 'ok' } },
+        ],
+      },
+      { role: 'user', content: [{ type: 'text', text: update }] },
+    ];
+
+    const withUser: PromptMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: `  ${update}  ` }] },
+      { role: 'user', content: [{ type: 'text', text: 'next question' }] },
+    ];
+
+    const userMentions: PromptMessage[] = [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Why did <system-update> appear?' },
+          { type: 'text', text: '<system-update>\nfoo\n</system-update>\nExplain this block.' },
+        ],
+      },
+    ];
+
+    await expect(toAcpPrompt(afterTool, refuseStaging, withoutMedia)).resolves.toEqual([]);
+    await expect(toAcpPrompt(withUser, refuseStaging, withoutMedia)).resolves.toEqual([
+      { type: 'text', text: 'next question' },
+    ]);
+    await expect(toAcpPrompt(userMentions, refuseStaging, withoutMedia)).resolves.toEqual([
+      { type: 'text', text: 'Why did <system-update> appear?' },
+      { type: 'text', text: '<system-update>\nfoo\n</system-update>\nExplain this block.' },
+    ]);
+  });
+
   it('returns nothing when the prompt ends with the assistant', async () => {
     const prompt: PromptMessage[] = [
       { role: 'user', content: [{ type: 'text', text: 'question' }] },
@@ -315,5 +355,22 @@ describe('hasCheckpoint', () => {
     expect(hasCheckpoint([checkpoint, answered])).toBe(false);
     expect(hasCheckpoint([checkpoint, answered, typed])).toBe(false);
     expect(hasCheckpoint([])).toBe(false);
+  });
+});
+
+describe('isConversationMessage', () => {
+  it('drops mid-conversation system notices and subdirectory instruction notices', () => {
+    expect(isConversationMessage({ role: 'system' })).toBe(false);
+    expect(isConversationMessage({ role: 'user', metadata: { instruction: { paths: ['/repo/sub/AGENTS.md'] } } })).toBe(false);
+  });
+
+  it('keeps user, assistant and tool messages without instruction-file metadata', () => {
+    expect(isConversationMessage({ role: 'user' })).toBe(true);
+    expect(isConversationMessage({ role: 'user', metadata: { instruction: null } })).toBe(true);
+    expect(isConversationMessage({ role: 'user', metadata: { instruction: 'custom' } })).toBe(true);
+    expect(isConversationMessage({ role: 'user', metadata: { instruction: { paths: 'not-an-array' } } })).toBe(true);
+    expect(isConversationMessage({ role: 'user', metadata: { source: 'other' } })).toBe(true);
+    expect(isConversationMessage({ role: 'assistant', metadata: { instruction: { paths: ['/repo/AGENTS.md'] } } })).toBe(true);
+    expect(isConversationMessage({ role: 'tool' })).toBe(true);
   });
 });
