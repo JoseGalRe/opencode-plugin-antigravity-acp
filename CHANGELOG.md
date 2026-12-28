@@ -1,5 +1,23 @@
 # opencode-plugin-antigravity-acp
 
+<!-- cspell:words cemarta -->
+
+## 0.19.0
+
+### Minor Changes
+
+- Set `"allowSubagents": true` to let OpenCode delegate tasks to `agy` in child sessions. Each child has its own
+  ACP conversation and uses your Antigravity quota. Delegation is off by default. Thanks to
+  [@cemarta7](https://github.com/cemarta7) for [#6](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/6).
+
+### Patch Changes
+
+- OpenCode's system updates and instruction notices no longer interrupt a turn waiting for a tool result or reach
+  `agy` as user input. Thanks to [@JosueGalRe](https://github.com/JosueGalRe) for
+  [#5](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/5).
+- The plugin filters out messages OpenCode marks as automations, including in child sessions and when recovering
+  user input after automatic compaction.
+
 ## 0.18.0
 
 ### Minor Changes
