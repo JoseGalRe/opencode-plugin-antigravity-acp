@@ -32,6 +32,10 @@ export type AntigravityOptions = {
    */
   readonly autoRetry: boolean;
   /**
+   * Allow OpenCode child sessions to delegate tasks to `agy`. Off by default.
+   */
+  readonly allowSubagents: boolean;
+  /**
    * How long `agy acp` stays running with no active turns before the plugin closes it, in milliseconds, and how long
    * one ACP session stays open without a turn of its own before the plugin closes that session alone (its tools
    * bridge server stops with it). `0` disables both and keeps `agy` and its sessions open until OpenCode closes.

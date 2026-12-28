@@ -1000,6 +1000,26 @@ describe('setup', () => {
     }
   });
 
+  it('allows opted-in subagents in their own session and still refuses background generation', async () => {
+    const harness = createHarness({ options: { allowSubagents: true } });
+
+    cleanups.push(await setup(harness.context));
+    harness.setSessionParent('ses_parent');
+
+    const event = {
+      kind: 'primary',
+      sessionID: 'ses_child',
+      headers: {},
+      model: { id: 'gemini-4-neon', variant: 'high' },
+    } as unknown as SessionHooks['model.request'];
+
+    await harness.sessionHooks['model.request']?.(event);
+    expect(event.headers).toEqual({ [SESSION_HEADER]: 'ses_child', [VARIANT_HEADER]: 'high' });
+    await expect(harness.sessionHooks['model.request']?.({ ...event, kind: 'generate', headers: {} })).rejects.toThrow(
+      'background generation',
+    );
+  });
+
   it('checks a cached variant against the live selector on the first resumed turn', async () => {
     const harness = createHarness({
       initialStorage: {

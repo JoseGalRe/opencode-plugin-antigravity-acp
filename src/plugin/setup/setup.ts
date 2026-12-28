@@ -421,14 +421,14 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   async function modelRequestCallback(event: SessionHooks['model.request']): Promise<void> {
     if (event.kind === 'generate') {
-      throw new Error('Antigravity serves your own turns only, not background generation');
+      throw new Error('Antigravity does not support background generation');
     }
 
-    if (event.kind === 'primary') {
+    if (event.kind === 'primary' && !options.allowSubagents) {
       const session = await context.session.get({ sessionID: event.sessionID });
 
       if (session.parentID) {
-        throw new Error('Antigravity serves your own turns only, not subagents');
+        throw new Error('Antigravity subagents are disabled. Enable allowSubagents to delegate tasks to agy.');
       }
     }
 

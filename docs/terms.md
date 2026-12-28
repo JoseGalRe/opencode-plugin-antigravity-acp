@@ -17,8 +17,9 @@ violation may suspend Antigravity access, with an appeal path, without affecting
 OpenCode's provider interface is an adapter here. New user input starts an ACP turn. An OpenCode tool result
 resumes the waiting turn; it is not a new inference request. `agy` owns the conversation and decides what to do
 next. See [the FAQ](https://antigravity.google/docs/faq/) and [the distinction between delegation and a model
-gateway](https://discuss.ai.google.dev/t/208315). The plugin's interactive-only policy is intentionally narrower
-than the examples in §6.
+gateway](https://discuss.ai.google.dev/t/208315). By default the plugin accepts interactive turns only.
+With `allowSubagents` enabled, an OpenCode child session can hand a task to `agy` through ACP. The child
+uses the same turn handling as an interactive session. Background generation remains disabled.
 
 **Optional recovery (2026-12-22).** The [404 recovery option](../README.md#recovering-from-a-404) authorizes
 one literal `continue` within a user-initiated request. [ACP session resume](https://agentclientprotocol.com/protocol/v1/session-setup#resuming-sessions)
