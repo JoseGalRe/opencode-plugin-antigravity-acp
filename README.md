@@ -307,7 +307,9 @@ The plugin keeps to that description:
 - Set `"allowSubagents": true` to let an OpenCode agent delegate a task to an `antigravity` model. Each child
   session uses its own ACP conversation and spends your Antigravity quota. `agy` still decides which tools to call.
   The option does not expose OpenCode's `subagent` tool to `agy`.
-  Scheduled or automated runs cannot be told apart from yours: do not point them at an `antigravity` model.
+- The plugin filters out messages OpenCode marks as automations, even in child sessions and after automatic
+  compaction. Keep scheduled and automated runs off `antigravity` models: without those markers the plugin
+  cannot distinguish them from your own input.
 
 **Models.** By default the plugin offers only Gemini models, although `agy` lists Claude too. A
 [reply on Google's forum](https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131)

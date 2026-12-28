@@ -168,7 +168,7 @@ export function createSetup(bridgeEntry: string): (context: Plugin.Context) => P
 
 /**
  * Sets the plugin up in one OpenCode location: the `antigravity` provider, the language models behind it, and the
- * session hooks that keep `agy` to interactive turns (see the terms-of-service section of AGENTS.md).
+ * session hooks that limit `agy` to interactive turns and opted-in delegation (see AGENTS.md).
  */
 async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() => Promise<void>> {
   const options = readOptions(context.options);
@@ -800,8 +800,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 }
 
 function contextCallback(event: SessionHooks['context']): void {
-  // Keep OpenCode's mid-conversation system and instruction notices local so they neither reach agy as user text nor
-  // cancel a turn parked on a tool.
+  // Automation prompts and harness notices must not start a turn or cancel one parked on a tool.
   event.messages = event.messages.filter(isConversationMessage);
 }
 

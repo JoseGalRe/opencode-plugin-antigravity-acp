@@ -359,6 +359,15 @@ describe('hasCheckpoint', () => {
 });
 
 describe('isConversationMessage', () => {
+  it('recognizes automation prompts by their source or the automation ID used by older OpenCode versions', () => {
+    expect(isConversationMessage({ role: 'user', metadata: { source: 'automation' } })).toBe(false);
+    expect(isConversationMessage({ role: 'user', metadata: { automation: { id: 'aut_1', run: 1 } } })).toBe(false);
+
+    expect(isConversationMessage({ role: 'user', metadata: { automation: null } })).toBe(true);
+    expect(isConversationMessage({ role: 'user', metadata: { automation: { name: 'custom' } } })).toBe(true);
+    expect(isConversationMessage({ role: 'tool', metadata: { source: 'automation' } })).toBe(true);
+  });
+
   it('drops mid-conversation system notices and subdirectory instruction notices', () => {
     expect(isConversationMessage({ role: 'system' })).toBe(false);
     expect(isConversationMessage({ role: 'user', metadata: { instruction: { paths: ['/repo/sub/AGENTS.md'] } } })).toBe(false);

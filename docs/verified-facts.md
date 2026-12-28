@@ -302,6 +302,14 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   `metadata: { instruction: { paths: […] } }` (and as plain `role: "user"` text without metadata in `doStream`).
   Filtering `event.messages` in a `context` hook scoped to `{ providerID: 'antigravity' }` removes both before
   `doStream` without altering stored session history.
+- Source check (2026-12-28): OpenCode sends automation prompts as `synthetic` messages.
+  [2.5.1](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/automation.ts#L606-L613) sets
+  `metadata.automation.id`; [2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/automation.ts#L728-L743)
+  also sets `metadata.source: "automation"` on runs, while pause notices carry only the automation object.
+  In 2.6.7, `session/runner/to-llm-message.ts` maps `synthetic` to `role: "user"` with the same ID.
+  `session/model-request.ts` exposes the stored metadata to the `context` hook on primary requests and strips
+  it before the provider call. Input recovered after automatic compaction bypasses that hook, so `pendingInputOf`
+  applies the same filter before joining messages.
 - Permission actions are V2 names: commands are `shell` (V1's `bash`). A rule with no match means `ask`; a `deny`
   rule rejects `ctx.permission.assert` even under `opencode run --auto`.
 

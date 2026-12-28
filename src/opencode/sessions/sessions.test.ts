@@ -150,6 +150,19 @@ describe('heldFilesOf', () => {
 });
 
 describe('pendingInputOf', () => {
+  it('recovers only the interactive input when a compaction also covers automation prompts', () => {
+    const messages = [
+      { type: 'synthetic', text: 'scheduled task', metadata: { source: 'automation' } },
+      { type: 'user', text: 'review this change' },
+      { type: 'synthetic', text: 'event task', metadata: { automation: { id: 'aut_1' } } },
+    ];
+
+    expect(pendingInputOf(messages)).toEqual({
+      role: 'user',
+      content: [{ type: 'text', text: 'review this change' }],
+    });
+  });
+
   it('joins the user input after the last assistant message, in order, with its files', () => {
     const inline = { type: 'inline' };
 

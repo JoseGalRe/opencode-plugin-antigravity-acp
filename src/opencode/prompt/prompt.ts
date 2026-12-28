@@ -190,21 +190,27 @@ export function hasCheckpoint(prompt: readonly PromptMessage[]): boolean {
 }
 
 /**
- * Whether a message in OpenCode's `context` hook belongs to the conversation rather than OpenCode's own harness:
- * leaves out mid-conversation `system` messages (edited `AGENTS.md`, date changes, catalog or skill updates, which
- * OpenCode's AI SDK adapter otherwise wraps in `<system-update>` as a `user` message) and instruction-file notices
- * (`metadata.instruction.paths`, injected when a tool reads under a directory with its own `AGENTS.md`).
+ * Excludes OpenCode's system updates, instruction-file notices and automation prompts before the AI SDK strips
+ * their metadata. An automation can target a child session and arrive as an ordinary primary request.
  *
- * @param message A message from `event.messages` in OpenCode's `context` hook.
+ * @param message A message from the `context` hook or an input being recovered after automatic compaction.
  *
- * @returns `true` to keep the message for `doStream`; `false` to drop it as a local OpenCode harness notice.
+ * @returns Whether to keep the message in the conversation sent to the provider.
  */
 export function isConversationMessage(message: ContextMessage): boolean {
-  if (message.role === 'system') {
-    return false;
+  if (message.role !== 'user') {
+    return message.role !== 'system';
   }
 
-  const instruction = message.role === 'user' ? message.metadata?.instruction : undefined;
+  const { automation, instruction, source } = message.metadata ?? {};
+
+  // OpenCode 2.5.1 and pause notices in 2.6.7 carry an automation ID without a source.
+  if (
+    source === 'automation' ||
+    (typeof automation === 'object' && automation !== null && typeof Reflect.get(automation, 'id') === 'string')
+  ) {
+    return false;
+  }
 
   return !(typeof instruction === 'object' && instruction !== null && Array.isArray(Reflect.get(instruction, 'paths')));
 }

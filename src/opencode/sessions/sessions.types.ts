@@ -96,6 +96,10 @@ export type StoredMessage = {
    */
   readonly type: string;
   /**
+   * OpenCode's message metadata, when present. Identifies automations and instruction notices during recovery.
+   */
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined;
+  /**
    * What the user wrote, for `user` messages, or the text OpenCode added for them (`synthetic`, `skill`); `undefined`
    * for other kinds.
    */

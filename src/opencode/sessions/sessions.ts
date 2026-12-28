@@ -1,3 +1,5 @@
+import { isConversationMessage } from '../prompt/prompt.ts';
+
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
@@ -159,7 +161,8 @@ export function pendingInputOf(messages: readonly StoredMessage[]): PromptMessag
   const start = messages.findLastIndex((message) => message.type === 'assistant') + 1;
 
   for (const message of messages.slice(start)) {
-    if (!INPUT_KINDS.has(message.type)) {
+    // OpenCode presents all three input kinds as user messages. Recovery bypasses the context hook.
+    if (!INPUT_KINDS.has(message.type) || !isConversationMessage({ role: 'user', metadata: message.metadata })) {
       continue;
     }
 

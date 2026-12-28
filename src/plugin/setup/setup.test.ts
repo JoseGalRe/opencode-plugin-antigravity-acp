@@ -1000,7 +1000,7 @@ describe('setup', () => {
     }
   });
 
-  it('allows opted-in subagents in their own session and still refuses background generation', async () => {
+  it('allows delegated tasks in a child session while excluding automations and background generation', async () => {
     const harness = createHarness({ options: { allowSubagents: true } });
 
     cleanups.push(await setup(harness.context));
@@ -1009,15 +1009,47 @@ describe('setup', () => {
     const event = {
       kind: 'primary',
       sessionID: 'ses_child',
+      agent: 'general',
       headers: {},
       model: { id: 'gemini-4-neon', variant: 'high' },
     } as unknown as SessionHooks['model.request'];
 
     await harness.sessionHooks['model.request']?.(event);
     expect(event.headers).toEqual({ [SESSION_HEADER]: 'ses_child', [VARIANT_HEADER]: 'high' });
+
     await expect(harness.sessionHooks['model.request']?.({ ...event, kind: 'generate', headers: {} })).rejects.toThrow(
       'background generation',
     );
+
+    const scheduled = {
+      role: 'user',
+      metadata: { source: 'automation', automation: { id: 'aut_1', trigger: 'schedule' } },
+      content: [{ type: 'text', text: 'scheduled review' }],
+    } as const;
+
+    const delegated = {
+      role: 'user',
+      content: [{ type: 'text', text: 'review this change' }],
+    } as const;
+
+    const context: SessionHooks['context'] = {
+      sessionID: event.sessionID,
+      agent: event.agent,
+      model: event.model,
+      system: [],
+      options: {},
+      tools: {},
+      messages: [scheduled, delegated],
+    };
+
+    await harness.sessionHooks.context?.(context);
+
+    expect(context.messages).toEqual([delegated]);
+
+    context.messages = [scheduled];
+    await harness.sessionHooks.context?.(context);
+
+    expect(context.messages).toEqual([]);
   });
 
   it('checks a cached variant against the live selector on the first resumed turn', async () => {
