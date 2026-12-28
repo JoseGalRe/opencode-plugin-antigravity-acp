@@ -36,6 +36,7 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     args = [],
     autoCompact,
     autoRetry = false,
+    allowSubagents = false,
     idleTimeout,
     tools = true,
     catalogLimit = CATALOG_LIMIT,
@@ -65,6 +66,10 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     throw new Error('The antigravity plugin option `autoRetry` must be true or false');
   }
 
+  if (typeof allowSubagents !== 'boolean') {
+    throw new Error('The antigravity plugin option `allowSubagents` must be true or false');
+  }
+
   if (typeof tools !== 'boolean') {
     throw new Error('The antigravity plugin option `tools` must be true or false');
   }
@@ -88,6 +93,7 @@ export function readOptions(options: Readonly<Record<string, unknown>>): Antigra
     command,
     args,
     autoRetry,
+    allowSubagents,
     idleTimeout: timeout,
     tools,
     toolsPrompt: prompt,

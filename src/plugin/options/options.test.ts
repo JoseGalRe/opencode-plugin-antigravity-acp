@@ -11,6 +11,7 @@ describe('readOptions', () => {
       command: 'agy',
       args: [],
       autoRetry: false,
+      allowSubagents: false,
       idleTimeout: DEFAULT_IDLE_TIMEOUT,
       tools: true,
       toolsPrompt: true,
@@ -18,6 +19,10 @@ describe('readOptions', () => {
       excludeTools: [],
       models: 'gemini',
     });
+  });
+
+  it('rejects a string instead of a boolean for subagent access', () => {
+    expect(() => readOptions({ allowSubagents: 'false' })).toThrow('`allowSubagents`');
   });
 
   it('requires an explicit boolean to enable a recovery prompt', () => {
@@ -92,6 +97,7 @@ describe('readOptions', () => {
       command: '/opt/agy/bin/agy',
       args: ['--sandbox'],
       autoRetry: false,
+      allowSubagents: false,
       idleTimeout: DEFAULT_IDLE_TIMEOUT,
       tools: true,
       toolsPrompt: true,

@@ -49,8 +49,9 @@ sources: `docs/terms.md`.
   and under that model's terms, and the README says so. The runtime's catalog holds every model; `setup` limits it
   (`limitCatalog`, also for the saved catalog) and `doStream` refuses a model outside the scope, also one named by
   hand in OpenCode's config.
-- **Interactive turns only.** `agy` answers the user's own turns; OpenCode's background calls (titles, summaries,
-  automatic compaction, subagents, scheduled or automated runs) are answered locally or refused, since there `agy`
+- **Interactive turns by default.** Only `allowSubagents` permits delegated tasks in OpenCode child sessions
+  through `agy acp`. OpenCode's background calls (titles, summaries, automatic compaction, scheduled or
+  automated runs) are answered locally or refused, since there `agy`
   would be a plain inference backend.
   - A compaction the user asks for (`session.compaction.started` with reason `manual`) runs `agy`'s own `/compact`,
     like typing it in `agy`; any other compaction is answered locally.
