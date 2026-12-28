@@ -6,126 +6,162 @@
 [![coverage](https://img.shields.io/badge/coverage-100%25-brightgreen)](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/actions/workflows/publish.yml)
 [![license](https://img.shields.io/github/license/JoseGalRe/opencode-plugin-antigravity-acp)](LICENSE)
 
-Use your Google Antigravity subscription in [OpenCode](https://opencode.ai) through the official `agy acp` server.
+Use your Google Antigravity subscription in [OpenCode](https://opencode.ai). Pick a Gemini model, chat with
+the Antigravity agent, review tool calls and check your quota without leaving OpenCode.
 
-> This is an independent community project. It is not affiliated with, endorsed by or sponsored by Google.
-> Antigravity and Gemini are trademarks of Google LLC. Using it with your account is subject to Google's terms: read
-> [Terms of service](#terms-of-service) first.
+The plugin starts the official `agy acp` server on your machine. **Only `agy` handles your credentials and
+connects to Google.** It keeps the conversation and decides which tools to call.
 
-Antigravity CLI ships an [Agent Client Protocol](https://agentclientprotocol.com/) (ACP) server, `agy acp`, which
-editors such as Zed, JetBrains IDEs and Xcode start as a subprocess to run the Antigravity agent in their own UI. This
-plugin does the same for OpenCode: it is an ACP **client** that starts `agy acp` and speaks JSON-RPC over its stdio.
-Only `agy` talks to Google.
+> [!IMPORTANT]
+> Read the [terms of service](#terms-of-service) before using a subscription. This independent community project
+> is in early development. Google does not sponsor or endorse it. Antigravity and Gemini are trademarks of Google LLC.
 
-> **Status: early development.** It is tested against a stand-in for `agy`, and inside a real OpenCode 2.5.0 with the
-> real `agy` 1.5.27 and `antigravity/gemini-4-hydrogen`.
+[How it works](#how-it-works) · [Requirements](#requirements) · [Install](#install) · [Options](#options) ·
+[Subagents](#delegating-to-subagents) · [Sessions](#what-you-get) · [Tools](#opencodes-tools-in-antigravity) · [Quota](#your-quota) ·
+[Limits](#limits-and-roadmap) · [Development](#development)
+
+## How it works
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
-    <img src="docs/assets/architecture-dark.svg" width="100%" alt="opencode-plugin-antigravity-acp architecture: OpenCode and the ACP client plugin talk locally to the official agy acp subprocess over stdio JSON-RPC and the opencode MCP Unix socket; only agy connects over HTTPS to Google Antigravity" />
+    <img src="docs/assets/architecture-dark.svg" width="100%" alt="OpenCode and the plugin communicate locally with agy acp over stdio and a Unix socket. Only agy connects to Google Antigravity." />
   </picture>
 </p>
 
-**Contents:** [Requirements](#requirements) · [Install](#install) · [Options](#options) ·
-[What you get](#what-you-get) · [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity) ·
-[Your quota](#your-quota) · [Terms of service](#terms-of-service) · [How it works](#how-it-works) ·
-[Limits](#limits-and-roadmap) · [Development](#development)
+1. The plugin starts `agy acp --disable-telemetry` and identifies itself by its package name. It speaks
+   [Agent Client Protocol](https://agentclientprotocol.com/) over JSON-RPC on standard input and output.
+2. For each turn, the plugin opens or resumes the conversation, applies the model and thinking level, and
+   sends your new input. OpenCode's system prompt, earlier turns and compaction summaries stay in OpenCode.
+3. `agy` streams reasoning, text and tool calls. The plugin forwards permission requests to OpenCode and
+   connects shared tools through a local Unix socket. The turn ends with a stop reason and token usage.
+
+<details>
+<summary>Model discovery and process lifetime</summary>
+
+On first use, the plugin opens a session without prompting to discover models. It saves the catalog so later
+starts can wait for the first Antigravity turn. That turn refreshes the catalog. The plugin learns each
+model's context window as you use it.
+
+One `agy` process serves all projects on an OpenCode server. By default, an idle conversation and its MCP
+server close after 10 minutes. Deleting the session closes them immediately. The process exits after
+`idleTimeout` with no active turns or when the last project closes. The next turn resumes the conversation.
+
+</details>
 
 ## Requirements
 
-- [Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0 or later, which has `agy acp`. Check with
-  `agy acp --help`. We recommend 1.6.0 or later for its fix to per-turn forks after configuration changes.
-  Some features need a newer `agy`; each says which. See the
-  [Antigravity CLI changelog](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md)
-  for changes by version.
-- Signed in once: run `agy login` (`agy` 1.5.28 or later; over SSH it asks you to paste a code), `agy` interactively, or
-  `agy acp --login`. `agy login --status` says whether you are signed in, and `agy logout` signs you out.
-- OpenCode 2.4 or later.
-- Node.js 26.13.1 or later on your `PATH` when OpenCode runs, for
-  [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity) (`agy` starts the bridge as `node`).
+- **[Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0+** with `agy acp`. We recommend
+  **1.6.0+** for forks after configuration changes. See the
+  [Antigravity CLI changelog](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md).
+- **OpenCode 2.4+**.
+- **Node.js 26.13.1+** on OpenCode's `PATH` to share [OpenCode tools](#opencodes-tools-in-antigravity) with `agy`.
 
 ## Install
 
-**From npm.** Add it to OpenCode's global configuration:
+**1. Sign in to Antigravity** on the machine running OpenCode. Skip this step if you're already signed in.
+
+```bash
+agy login
+agy login --status
+```
+
+`agy login` requires 1.5.28+ and prompts for a code over SSH. On earlier versions, run `agy` interactively
+or use `agy acp --login`. To sign out, run `agy logout`.
+
+**2. Install the plugin** in your global OpenCode configuration:
 
 ```bash
 opencode plugin add @josegalre/opencode-plugin-antigravity-acp
 ```
 
-Or list it in `plugins` in your `opencode.json(c)`, with [options](#options) if you need them:
+**3. Choose a model** under `antigravity` in OpenCode and send a message. If the model offers thinking levels,
+pick a variant such as `antigravity/gemini-4-neon#high`. Run `/agy-usage` in the terminal UI to check your quota.
 
-```jsonc
+<details>
+<summary>Install from a release or from source</summary>
+
+- **Single file:** download `opencode-plugin-antigravity-acp-<version>.js` from
+  [Releases](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/releases/latest) and place it in
+  `~/.config/opencode/plugins/`. This loads the server with default options. For the quota UI, use npm or source.
+- **Source:** run `pnpm install && pnpm build` with pnpm 12.16.1+. Use the repository's absolute path as
+  `package` in the [configuration example](#options). The built server runs without `node_modules`.
+
+If you install multiple copies, OpenCode runs one. The global config or global plugins folder takes precedence
+over `OPENCODE_CONFIG`, which takes precedence over the project's `opencode.json`. Use the global config to set options.
+
+</details>
+
+## Options
+
+The defaults work without configuration. To customize the plugin, use a single entry in your `opencode.json(c)`:
+
+```json
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "@josegalre/opencode-plugin-antigravity-acp", // or "/path/to/opencode-plugin-antigravity-acp"
-      "options": { "idleTimeout": "30m", "excludeTools": ["mdn_mozilla"] },
-    },
-  ],
+      "package": "@josegalre/opencode-plugin-antigravity-acp",
+      "options": {
+        "idleTimeout": "30m",
+        "excludeTools": ["review_*", "mdn_mozilla"]
+      }
+    }
+  ]
 }
 ```
 
-**From a release.** Download `opencode-plugin-antigravity-acp-<version>.js` from the repository's releases and put it
-in `~/.config/opencode/plugins/`. OpenCode loads it on its own, with the default options.
+### Models and sessions
 
-**From source.** Run `pnpm install && pnpm build` (pnpm 12.16.1 or later), then list the repository's folder in
-`plugins` as above. `dist/index.js` holds everything the plugin needs, so the folder works without `node_modules`.
+| Option           | Default     | What it controls                                                                              |
+| ---------------- | ----------- | --------------------------------------------------------------------------------------------- |
+| `models`         | `"gemini"`  | `"all"` enables every model `agy` offers. [Read the terms first](#terms-of-service).          |
+| `allowSubagents` | `false`     | [Delegate tasks](#delegating-to-subagents) to `agy` in child sessions.                        |
+| `autoRetry`      | `false`     | [Send `continue` once](#recovering-from-a-404) after a specific 404 warning.                  |
+| `autoCompact`    | `agy`'s own | Compaction threshold: `700000`, `"800K"`, `"0.5M"` or `"80%"`.                                |
+| `idleTimeout`    | `"10m"`     | Close idle conversations and processes after `"30s"`, `"1h"`, etc. Use `0` to keep them open. |
+| `sidebar`        | `"session"` | Show [quota](#your-quota) in sessions that used Antigravity, `"always"` or `"off"`.           |
+| `command`        | `"agy"`     | CLI executable on your `PATH` or an absolute path.                                            |
+| `args`           | `[]`        | Extra `agy acp` flags, for example `["--sandbox"]`.                                           |
 
-**More than one copy.** When the plugin is installed twice (a file in `~/.config/opencode/plugins/` and an entry in a
-config, or a copy that another app hands OpenCode), OpenCode runs only one: an entry in your global
-`~/.config/opencode/opencode.json` or a file in the global plugins folder wins over one passed through
-`OPENCODE_CONFIG`, which wins over a project's `opencode.json`. A file dropped in the plugins folder cannot take
-options; list the plugin in your global config to set them.
+### Tools and instructions
 
-## Options
+| Option            | Default     | What it controls                                                                         |
+| ----------------- | ----------- | ---------------------------------------------------------------------------------------- |
+| `tools`           | `true`      | Share [OpenCode tools](#opencodes-tools-in-antigravity) with `agy` over MCP.             |
+| `excludeTools`    | `[]`        | Exclude tool names or Code Mode namespaces. `*` matches any sequence of characters.      |
+| `toolsPromptMode` | `"default"` | [Tool guidance](#custom-instructions): `"default"`, `"append"`, `"override"` or `"off"`. |
+| `toolsPromptText` | —           | Instructions for `"append"` or `"override"`.                                             |
+| `catalogLimit`    | `4096`      | Maximum characters in the Code Mode catalog.                                             |
+| `toolsPrompt`     | `true`      | Legacy boolean or replacement text. Ignored when `toolsPromptMode` is set.               |
 
-Every option is optional.
+### Delegating to subagents
 
-| Option            | Default     | What it does                                                                                                 |
-| ----------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `command`         | `"agy"`     | The Antigravity CLI, from your `PATH` or an absolute path                                                    |
-| `args`            | `[]`        | Extra `agy acp` flags, such as `"--sandbox"`                                                                 |
-| `autoCompact`     | `agy`'s     | When `agy` compacts on its own: `700000`, `"800K"`, `"0.5M"` or `"80%"`                                      |
-| `autoRetry`       | `false`     | [Send `continue` once](#recovering-from-a-404) after a specific terminal 404 warning                         |
-| `allowSubagents`  | `false`     | Let OpenCode delegate tasks to `agy` in child sessions over ACP                                              |
-| `idleTimeout`     | `"10m"`     | Close `agy`, and each conversation in it, after this long with no turns (`"30s"`, `"1h"`); `0` keeps them    |
-| `tools`           | `true`      | Pass OpenCode's tools to `agy` as the `opencode` MCP server                                                  |
-| `toolsPromptMode` | `"default"` | [Tool guidance](#custom-instructions): `"default"`, `"append"`, `"override"` or `"off"`                      |
-| `toolsPromptText` | —           | Your instructions for `"append"` or `"override"`                                                             |
-| `toolsPrompt`     | `true`      | Legacy boolean or replacement text, used only when `toolsPromptMode` is omitted                              |
-| `catalogLimit`    | `4096`      | The most characters of the Code Mode catalog                                                                 |
-| `excludeTools`    | `[]`        | Tools never passed to `agy`, by name or Code Mode namespace (`"review_*"`, `"mdn_mozilla"`)                  |
-| `models`          | `"gemini"`  | `"all"` also lists Claude and any other model `agy` offers; read [Terms of service](#terms-of-service) first |
-| `sidebar`         | `"session"` | When the TUI's sidebar shows your quota: in sessions that used `antigravity`, `"always"`, or `"off"`         |
+Set `"allowSubagents": true` in `options` to let an OpenCode agent delegate a task to an `antigravity` model.
+Each child session gets its own ACP conversation and **spends your Antigravity quota**. `agy` decides which
+tools to call. OpenCode's `subagent` tool stays private to OpenCode.
+
+Keep scheduled and automated runs off `antigravity` models. The plugin drops messages OpenCode marks as
+automations, including in child sessions and after automatic compaction. Unmarked runs can look like your own input.
 
 ### Recovering from a 404
 
-When `agy` ends a turn with its standalone `\n⚠ …\n` diagnostic chunk (its own `messageId`, bare `⚠`) and
-`end_turn`, the plugin reports the error to OpenCode (including quota / 429 messages). It keeps the partial answer.
-This is a text check: it ignores a diagnostic copied from your prompt, and normal replies without `agy`'s exact
-standalone chunk shape are left alone.
-
-Set `"autoRetry": true` to allow one visible, cancellable `continue` in the same `agy` conversation for this exact
-final warning:
+By default, the plugin reports errors and preserves any partial answer. OpenCode's retries stay off.
+Set `"autoRetry": true` to allow one visible, cancellable `continue` in the same conversation when `agy`
+ends a turn with this exact standalone warning:
 
 ```text
 ⚠ NOT_FOUND (code 404): Requested entity was not found.
 ```
 
-`continue` is a new user message in `agy` and can spend quota, reuse stale results or repeat work. A 404 can be
-permanent. The plugin skips the follow-up after a cancellation, permission refusal or failed tool call. Other
-warnings, including 429, and a second failure are reported without another attempt. OpenCode's own retries stay off.
+`continue` is a new message. It can spend quota, reuse stale results or repeat work. A 404 can be permanent.
+The plugin skips recovery after cancellation, permission refusal or a failed tool call. It never retries a second
+failure, a quota error (429) or another warning. A warning quoted from your prompt does not trigger recovery.
 
 ### Custom instructions
 
-> [!WARNING]
-> You alone are responsible for your custom instructions and their consequences, including data loss, quota use,
-> violations of applicable terms and account restrictions. The plugin does not review their intent. Never include secrets.
-
-To add your own guidance after the plugin's note, set these fields in the plugin's `options`:
+To add guidance to the default tool instructions, put these fields in `options`:
 
 ```json
 {
@@ -134,249 +170,209 @@ To add your own guidance after the plugin's note, set these fields in the plugin
 }
 ```
 
-- `default` uses the plugin's note and ignores the text field.
-- `append` adds your text after the note. `override` replaces only the note, not `agy`'s own system instructions.
-  Both require nonblank `toolsPromptText` and keep the Code Mode catalog.
-- `off` omits the note and the catalog. To disable tool sharing itself, set `tools` to `false`.
+**Start a new conversation after changing these settings.** `agy` keeps the original instructions on resume.
 
-Start a new conversation after changing these settings. `agy` keeps the original note when it resumes a session.
-The plugin sends the note only when the tools bridge is active and `agy` supports the system prompt extension.
+- `default` uses the plugin's note and ignores `toolsPromptText`.
+- `append` adds your text after the note. `override` replaces the note. Both require nonblank text and keep
+  `agy`'s own system instructions and the Code Mode catalog.
+- `off` omits the note and catalog. Use `"tools": false` to disable sharing too.
 
-An explicit `toolsPromptMode` takes precedence over `toolsPrompt`. Without a mode, the legacy `toolsPrompt` still
-accepts `true` (default note), `false` or blank text (off), or a string (replacement note).
+The note requires an active tools bridge and support for system prompt extensions in `agy`. Without an explicit
+mode, `toolsPrompt` accepts `true` (default), `false` or blank text (off), or a string (replacement).
+
+> [!WARNING]
+> Never include secrets. The plugin does not review your instructions. You are responsible for their effects,
+> including data loss, quota use, violations of applicable terms and account restrictions.
 
 ## What you get
 
-- **A provider in OpenCode.** The Gemini models `agy` offers (every model with `"models": "all"`) appear under
-  `antigravity/…`. Pick a thinking level as a variant, for example `antigravity/gemini-4-neon#high`. When `agy`
-  lists variants per model, the plugin offers only those levels: in 1.6.0 Carbon goes up to `high`, Neon and
-  Hydrogen to `xhigh`, and Orchestrator has no level selector. Older servers that omit this list use the session's
-  levels. On upgrade the plugin refreshes a catalog with global levels and keeps learned context windows. It checks
-  the live settings before applying a variant. If a saved choice is unavailable, the model keeps its current level.
-- **One `agy` conversation per OpenCode session.** `agy` keeps the conversation; each of your messages is one turn.
-  Its thoughts stream as reasoning and its text as the answer.
-- **`agy` runs its own tools.** OpenCode shows recognized calls as `shell`, `write`, `todowrite`, `antigravity.read`
-  or `antigravity.edit` without running them again. The `antigravity.` prefix keeps reads and edits expandable in
-  the OpenCode TUI. Click a row to see the lines read or the requested replacements. Edit results include a unified
-  patch when `agy` supplies both file versions and the change fits the preview limits. Other calls keep their ACP
-  names. When `agy` asks permission, OpenCode's
-  [permission rules](https://opencode.ai/docs/permissions/) decide: commands as `shell`, edits as `edit`, reads as
-  `read`, searches as `grep`, fetches as `webfetch`, anything else as `antigravity`. With no matching rule OpenCode
-  asks you. The plugin answers only for the current call. If `agy` offers only a permanent decision, the request
-  is cancelled. Permissions already saved in `agy` can take effect before it asks OpenCode.
-- **`agy` can use OpenCode's tools**: see [OpenCode's tools in Antigravity](#opencodes-tools-in-antigravity).
-- **Attachments.** Text files and images go in the prompt, and so do PDFs up to 20 MB with `agy` 1.5.27 or later,
-  which its model reads itself. Larger files, other kinds, and PDFs with an older `agy` are written to a private
-  temporary directory, removed when OpenCode closes, and `agy` reads them with its own `read` tool. Audio and video
-  up to 20 MB go in the prompt too: OpenCode 2.5.0 hands them only to models on Google's own APIs and sends any other
-  model "does not support audio input" in their place, so the plugin reads the file back from your message as
-  OpenCode stored it and sends that to `agy`. OpenChamber 2.10.2 sends both the file and a saved-copy note when the
-  model declares the modality. A note alone cannot supply the media bytes. `agy` validates the actual file.
-- **Forks keep the conversation.** Forking a whole `antigravity` session in OpenCode continues `agy`'s conversation in
-  the fork (`agy` 1.5.23 or later). With `agy` 1.5.28 or later, so does a fork cut at an earlier message, between two
-  turns: the fork's `agy` conversation stops after the last turn it kept. That works for turns answered by this
-  version of the plugin or later, which records where each turn ends. A cut inside a turn (between a message and its
-  answer), an older `agy`, or turns from an older plugin start a new `agy` conversation.
-- **Rewind.** Once OpenCode commits a revert, the next turn forks after the last retained assistant answer with an
-  `agy` turn reference. The pending cut survives a restart. Without a safe cut the next turn starts fresh.
-- **Skills work; background commands are refused.** Your Antigravity skills and `agy`'s other slash commands
-  (`/plan`, `/compact`) run as usual. A message that starts with a command that runs outside your turn (`/schedule`,
-  `/goal`, `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff`, `/claude-handoff`) gets an error instead; write the
-  request without the leading command.
-- **Recovery is opt-in.** OpenCode never resends your request. See [Recovering from a 404](#recovering-from-a-404).
-- **Titles stay local; compaction belongs to `agy`.** Titles come from your first message. `agy` compacts the
-  conversation on its own near its threshold. When you compact an OpenCode session yourself, the plugin runs `agy`'s
-  `/compact`, which spends one turn of quota; when OpenCode compacts on its own, the plugin records a note and leaves
-  the context to `agy`, and the message that set off that compaction still reaches `agy`.
+Each OpenCode session has its own `agy` conversation. Reasoning and answers stream into OpenCode.
+The plugin uses your first message for the title and keeps titles local.
+
+### Models and thinking levels
+
+The provider lists Gemini models by default. With `agy` 1.6.0, Carbon goes up to `high`, Neon and Hydrogen
+to `xhigh`, and Orchestrator has no level selector. Older servers may offer session-wide levels.
+The plugin checks your selection against the live model and keeps its current level if a saved choice is unavailable.
+
+### Attachments
+
+| File                                                   | How it reaches `agy`                                                       |
+| ------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Text and images                                        | Included in your prompt.                                                   |
+| PDFs up to 20 MB                                       | Included with `agy` 1.5.27+.                                               |
+| Audio and video up to 20 MB                            | Included directly or recovered from your stored OpenCode message.          |
+| Larger files, other formats and PDFs on older versions | `agy` reads a private temporary file. OpenCode cleanup removes it on exit. |
+
+`agy` validates the file. If your client sends only a note about a saved copy, the plugin cannot recover the media.
+
+### Forks, rewind and compaction
+
+- **Fork a whole session** with `agy` 1.5.23+ to continue the conversation in a separate copy.
+- **Fork between turns** with `agy` 1.5.28+ to keep the conversation up to the last retained answer.
+  A cut inside a turn, a missing turn reference or an unsupported version starts a fresh conversation.
+- **Rewind:** after OpenCode commits a revert, the next turn forks at the last retained answer with a turn
+  reference. The cut survives a restart. Without a safe cut, the next turn starts fresh.
+- **Compact manually:** the plugin runs `agy`'s `/compact`, which costs one turn. `agy` also compacts at its own
+  threshold. When OpenCode compacts automatically, the plugin keeps the triggering user message and leaves
+  context management to `agy`.
+
+### Skills and commands
+
+Antigravity skills and commands such as `/plan` and `/compact` work in your turn. The plugin refuses commands
+that start background work: `/schedule`, `/goal`, `/teamwork`, `/boost`, `/swarm`, `/chief-of-staff` and
+`/claude-handoff`. Send the request without the leading command.
 
 ## OpenCode's tools in Antigravity
 
-`agy` gets the tools OpenCode offers in your session (skills, questions, Code Mode's `execute`, tools of
-other plugins and MCP servers) as an MCP server named `opencode`; the model sees them as `mcp_opencode_<tool>`. Tools
-`agy` has its own of are not passed: `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `bash`, `subagent`,
-`webfetch` and `websearch`. The bridge lists tools in name order and skips empty names, `.` and `..`, and names containing path
-separators or control characters. Turn it all off with `"tools": false`.
+`agy` runs its own tools. OpenCode shows commands, writes and task updates as `shell`, `write` and `todowrite`.
+Expand `antigravity.read` or `antigravity.edit` to inspect lines and replacements. Edits include a unified patch
+when `agy` supplies both versions and the change fits the preview. Other calls keep their ACP names.
 
-**A call.** `agy` keeps the conversation and decides when to call a tool. The plugin hands the call to OpenCode, which
-runs it like any of its own tool calls, under your permission rules and in OpenCode's UI; the result goes back to
-`agy`, and the same turn goes on. `agy`'s own permission prompt for these calls is answered by the plugin, since
-OpenCode checks the call itself. `agy` starts the server as `node <plugin file> --antigravity-acp-bridge …`, so Node.js
-must be on your `PATH`.
+### Permissions
 
-**What `agy` is told by default:**
+When `agy` asks for permission, [OpenCode's rules](https://opencode.ai/docs/permissions/) apply: `shell` for
+commands, `edit` for changes, `read` for reads, `grep` for searches, `webfetch` for fetches and `antigravity`
+for anything else. OpenCode asks you if no rule matches.
 
-1. **A short note at the end of `agy`'s system prompt**, sent once per conversation (`agy` keeps it, never with your
-   messages), the same for every conversation: these tools belong to OpenCode, the editor you talk through. `agy`
-   decides each call. The note asks it to discover relevant tools through Code Mode when needed and to favor
-   specialized editor tools when both options fit. It also asks `agy` to prefer private secret forms and visual previews; respect
-   denials and cancellations; prefer a workspace index, if offered, for repeated questions
-   about large logs or documents; use agents only when you ask for one; create no schedules,
-   automations or other background runs; and ask you questions with its own `ask_question`, which OpenCode shows as
-   its question form (below). For a simple choice between visual previews, the note suggests showing the labeled
-   previews first, without waiting for input, then asking which one you prefer.
-2. **The Code Mode catalog, in `execute`'s description**, when Code Mode's `execute` is among the tools: one line per
-   group of tools its code can reach (`- mdn_mozilla: get-compat, get-doc, search`), and how to find the rest with
-   `await search("<words>")`. It is read from OpenCode each time a conversation starts or resumes.
+The plugin answers for the current call only. It cancels requests that offer only permanent decisions.
+Permissions already saved in `agy` can take effect before it asks OpenCode.
 
-Neither copies OpenCode's system prompt, instructions or conversation. Together they cost a few hundred tokens per
-model call (Gemini caches them). `catalogLimit` caps the catalog (4,096 characters, about 1,000 tokens, by default),
-dropping descriptions first, then whole groups. See [Custom instructions](#custom-instructions) to change the note
-and [`docs/tools-bridge.md`](docs/tools-bridge.md) for the protocol details.
+### Sharing and excluding tools
 
-**Leaving tools out.** The plugin names no other plugin's tools. Two generic ways keep a tool away from `agy`:
+By default, `agy` can call OpenCode skills, questions, Code Mode's `execute`, plugin tools and MCP tools through
+the `opencode` MCP server. OpenCode checks permissions, runs the tool and returns the result to the same ACP turn.
 
-- The `excludeTools` option: patterns matched against a tool's whole name or its Code Mode namespace, `*` standing for
-  any run of characters (`"excludeTools": ["review_*", "mdn_mozilla"]`). A matched tool leaves both the `opencode`
-  MCP server and the Code Mode catalog.
-- From another plugin, OpenCode's session `context` hook scoped to this provider removes tools before they reach any
-  Antigravity request:
-  `context.session.hook('context', (event) => { delete event.tools['some_tool']; }, { providerID: 'antigravity' })`.
-  It covers the tools OpenCode offers directly, not those inside Code Mode's `execute`.
+- Disable all sharing with `"tools": false`.
+- Exclude a tool or Code Mode namespace with `"excludeTools": ["review_*", "mdn_mozilla"]`. Matches disappear
+  from both the server and the catalog.
+- The plugin always excludes `read`, `write`, `edit`, `patch`, `glob`, `grep`, `shell`, `bash`, `subagent`,
+  `webfetch` and `websearch`. `agy` has its own equivalents.
 
-**Questions.** When `agy` asks you something with its own `ask_question` tool, OpenCode shows it as its question form
-(choices, several at once, or your own answer). The MCP deadline does not apply; the plugin drops a parked turn
-after an hour. This needs `agy` 1.5.29 or later and OpenCode's `question` tool among the tools passed to `agy`
-(not left out with `excludeTools`);
-otherwise, or for a form OpenCode cannot show, `agy` writes the question in the chat and you answer with a message.
-Defaults are hints; the plugin never picks one for you. Skipping every question declines the form. Dismissing it,
-leaving a required answer out of a partial reply or giving an invalid answer cancels it. Keep secrets out of questions.
+<details>
+<summary>Tool discovery, default instructions and plugin hooks</summary>
 
-**The 3-minute limit.** `agy` stops waiting for an MCP tool after 3 minutes. A tool OpenCode takes longer to answer (a
-long-running plugin tool, a permission prompt, OpenCode's `question` called directly) **ends the Antigravity turn**: the plugin cancels
-it, and what `agy` had said shows when the tool finishes, followed by an error that names the tool and how long `agy`
-waited. Send a new message to go on. The limit cannot be changed for the server the plugin passes (still so with `agy`
-1.5.30), and adding the bridge to Antigravity's own `~/.gemini/config/mcp_config.json` (where `timeoutSeconds: -1`
-lifts it) is not supported yet: the bridge reaches OpenCode through a socket and a token that change with every `agy`
-process. OpenCode can run a tool as soon as it receives the call. To let it return the result, the plugin waits at
-most 15 seconds from the step's first bridged call for `agy`'s own tools to finish. Any still open (a dev server, or
-a slow command) show as still running in `agy`; only `agy` receives their eventual results.
+`agy` sees shared tools as `mcp_opencode_<tool>`. The bridge sorts names and skips empty names, `.` and `..`,
+path separators and control characters. If the bridge fails to start, the plugin logs the failure and `agy`
+continues with its own tools. If the first message offered no shared tools, restart `agy` to make them available.
+The bridge refuses calls to tools removed later.
 
-**Why a tool or turn failed.** A turn the plugin or `agy` cancels ends with an error that says why, not "an unknown
-finish reason". When OpenCode refuses one of `agy`'s own tools (a deny rule, your decline, an unattended session),
-`agy` only says "user denied"; the call's result in OpenCode starts with OpenCode's own reason.
+The default note asks `agy` to discover tools through Code Mode, favor specialized editor tools, use private
+forms for secrets and visual previews for choices, and use a workspace index for repeated lookups. It also asks
+`agy` to respect denials and cancellations, use agents only on request, avoid background runs and ask questions
+with `ask_question`. See [Custom instructions](#custom-instructions) to change the note.
 
-**Other details.** `agy` reads the tool list when a conversation first reaches it: a conversation whose first message
-offered no tool to pass gets none until `agy` restarts, and a tool removed later is refused when `agy` calls it. If the
-bridge cannot start, the plugin logs it and runs `agy` without OpenCode's tools.
+When `execute` is available, its description lists tool groups and explains how to find more with
+`await search("<words>")`. The plugin refreshes the catalog on start and resume. To fit `catalogLimit`,
+it drops descriptions first, then whole groups.
+
+Another plugin can remove directly exposed tools with a provider-scoped `context` hook. This leaves tools
+inside `execute` unchanged:
+
+```ts
+context.session.hook(
+  'context',
+  (event) => {
+    delete event.tools['some_tool'];
+  },
+  { providerID: 'antigravity' },
+);
+```
+
+See [Tools bridge](docs/tools-bridge.md) for the protocol and default guidance.
+
+</details>
+
+### Questions
+
+With `agy` 1.5.29+ and OpenCode's `question` tool enabled, `ask_question` opens an OpenCode form. Otherwise,
+or if the form is unsupported, `agy` asks in chat. Defaults are hints. Skipping all questions declines the form;
+dismissing it, omitting a required answer or giving an invalid answer cancels it. Keep secrets out of questions.
+
+### Timeouts and failures
+
+**An MCP call that takes longer than 3 minutes ends the Antigravity turn.** This includes time spent waiting
+for permissions or a direct call to `question`. When the tool finishes, OpenCode shows the partial answer, tool
+name and wait time. Send a new message to continue. ACP question forms use a separate one-hour limit.
+
+The bridge's MCP timeout is fixed. Adding it to `~/.gemini/config/mcp_config.json` is unsupported because
+the socket and token change with each process. If `agy`'s own tools still run 15 seconds after the first shared
+call in a step, OpenCode shows them as running. Only `agy` receives their eventual results.
+
+For denied calls, check the tool result for OpenCode's reason. `agy` may report only “user denied.”
 
 ## Your quota
 
-The plugin registers an RPC, `antigravity`, in each OpenCode location. Its `usage` method answers what `agy usage`
-reports: the weekly and 5-hour limits of each model group, as the share left and when it refreshes. A limit whose share
-`agy` does not know (`agy` 1.5.28 leaves it out) has no `remaining`, and the terminal UI shows it as unavailable
-rather than used up. It is read again
-after each turn and cached for a minute, and spends no quota; the `updated` event (`rpc.antigravity.updated`) carries
-each change. Call it on the OpenCode server as
-`POST /api/rpc/antigravity/usage?location[directory]=<project>` with `{"input": {}}`, or `{"input": {"refresh": true}}`
-to skip the cache. Include `"sessionID": "ses_…"` in `input` for a point-in-time reading of the current conversation.
-If the session is already open, idle and advertises `/usage`, the plugin asks `agy` for the context tokens `used`,
-the context window `size` and the `total` token count. These counts appear under `session` only in that response,
-never in the shared cache or events. An unavailable or unrecognized report leaves the account figures intact.
+Run **`/agy-usage`** or choose **Antigravity usage** in the command palette. The terminal UI shows the current
+session's context when available, then usage and reset times for the 5-hour and weekly windows. Gemini appears
+first, followed by **Others**. Unknown limits appear as unavailable.
 
-In the terminal UI, **Antigravity usage** in the command palette (or `/agy-usage`) shows the current session's
-context when available, followed by the Gemini models' 5h and
-weekly windows, then the other models' as **Others**: how much of each is used and when it resets. The session sidebar
-keeps the account figures under **Antigravity**, updated after each turn: by default only in a session that has used an
-`antigravity` model (the `sidebar` option changes that), and never while `agy` reports no quota (not signed in, or
-signed in with an API key). **Antigravity: toggle sidebar** in the palette hides the section or shows it again; the
-TUI remembers that across restarts, ahead of the option. The TUI part is
-`dist/tui.js`, the package's `./tui` export: it loads with the npm package or the repository's folder, not with the
-single file from a release.
+The **Antigravity** sidebar updates after each turn in sessions that use the provider. It stays hidden when
+`agy` reports no quota, including when signed out or using an API key. **Antigravity: toggle sidebar** overrides
+the `sidebar` option across restarts. The quota UI ships with npm and source installations.
+
+<details>
+<summary>Read quota through the OpenCode RPC</summary>
+
+Send `POST /api/rpc/antigravity/usage?location[directory]=<project>` with `{"input": {}}`. The plugin reads
+`agy usage` after each turn and caches the result for one minute. The read costs no quota. Account updates
+arrive as `rpc.antigravity.updated`. A missing `remaining` means the share left is unknown.
+
+- Send `{"input": {"refresh": true}}` to bypass the cache.
+- Include `"sessionID": "ses_…"` in `input` to request a snapshot of an open, idle session that supports `/usage`.
+  The response adds `session` with `used`, `size` and `total` token counts when available. These counts stay
+  out of the shared cache and events. If the snapshot fails, the account figures remain available.
+
+</details>
 
 ## Terms of service
 
-**Read this before using it with a subscription.** Google updated Antigravity's
-[terms](https://antigravity.google/terms) on 2026-11-30. §6 now permits running the unmodified harness through its
-supported interfaces: wrapping it with a third-party interface over ACP, calling it as a tool or subagent, running it
-headless, and configuring it through "custom agents, MCP servers, skills, rules, hooks, plugins, or supported prompt
-extensions". It still forbids using Antigravity's credentials (OAuth tokens) in third-party software, modifying or
-bypassing the runtime, using the harness as a raw model proxy for an external agent loop or inference backend, and
-sharing entitlements. Under §6, a violation may suspend Antigravity access, with an appeal path, without affecting
-the rest of your Google account. [Support has confirmed the interfaces](https://discuss.ai.google.dev/t/210892/2),
-not individual plugins.
+Google's [Antigravity terms](https://antigravity.google/terms) (2026-11-30, §6) permit third-party interfaces
+over ACP, delegation to the unmodified agent, headless use and supported extensions. [Google support](https://discuss.ai.google.dev/t/210892/2)
+confirmed the supported interfaces. **That guidance does not guarantee compliance for this plugin.** Only Google
+can determine compliance. A violation may suspend Antigravity access, with an appeal path, without affecting the
+rest of your Google account.
 
-The plugin keeps to that description:
+The terms prohibit using Antigravity OAuth credentials in third-party software, modifying or bypassing the
+runtime, using it as a raw model proxy for an external agent loop or inference backend, and sharing entitlements.
 
-- It is an ACP client of the unmodified `agy acp`, and never touches `agy`'s credentials or backend.
-- `agy` keeps the agent loop: it runs its own tools, and OpenCode's tools reach it only as an MCP server that `agy`
-  calls when it decides to. A tool result resumes that same ACP turn. The note on those tools goes through `agy`'s
-  own system prompt extension.
-- Your input starts each interactive turn. With [`autoRetry`](#recovering-from-a-404) enabled, the plugin may send
-  one `continue` during that request. Titles and automatic compaction never reach `agy` (a compaction you ask
-  for runs `agy`'s `/compact`). Background generation is always refused.
-- Set `"allowSubagents": true` to let an OpenCode agent delegate a task to an `antigravity` model. Each child
-  session uses its own ACP conversation and spends your Antigravity quota. `agy` still decides which tools to call.
-  The option does not expose OpenCode's `subagent` tool to `agy`.
-- The plugin filters out messages OpenCode marks as automations, even in child sessions and after automatic
-  compaction. Keep scheduled and automated runs off `antigravity` models: without those markers the plugin
-  cannot distinguish them from your own input.
+The plugin uses the official CLI. `agy` owns the agent loop and calls OpenCode tools over MCP. Background
+generation stays disabled. [Subagent delegation](#delegating-to-subagents) and [404 recovery](#recovering-from-a-404)
+each require explicit opt-in. See [how we interpret the terms](docs/terms.md).
 
-**Models.** By default the plugin offers only Gemini models, although `agy` lists Claude too. A
-[reply on Google's forum](https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131)
-(2026-11-02) called an ACP client with "the Gemini models in your plan" compliant and reserved the others for Google's
-own surfaces. The [current ACP guide](https://antigravity.google/docs/ide/extensions/acp/) says every client receives
-the models available to the account. That does not explicitly resolve the earlier guidance. Under §8, choosing a
-third-party model also binds you to that model's terms ([Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms)
-for Claude). `"models": "all"` lists and runs every model `agy` offers; you take that risk on yourself.
+**Gemini is the default.** A [Google forum reply](https://discuss.ai.google.dev/t/conflicting-guidance-on-using-t3-code-with-personal-google-ai-subscriptions/197131)
+(2026-11-02) described ACP use with “the Gemini models in your plan” as compliant and reserved other models for
+Google's own interfaces. The [ACP guide](https://antigravity.google/docs/ide/extensions/acp/) says clients receive
+the models available to the account. It leaves the earlier guidance unresolved.
 
-None of this is a guarantee: the decision is Google's, and the risk is yours. Questions go to
-[Google's Antigravity forum](https://discuss.ai.google.dev/c/antigravity/64). A Gemini API key (`gemini-api-key`) is
-the path Google recommends for using Gemini directly from third-party agents.
-
-## How it works
-
-The plugin runs inside OpenCode and talks to `agy acp`, a subprocess on your machine, over stdio with JSON-RPC. On a
-turn, OpenCode calls `doStream` with your new message and variant; the plugin starts `agy acp` if needed, opens or
-resumes the session (`session/new` or `session/resume`), applies model and thinking options (`set_config_option`), and
-sends `session/prompt`. While `agy` runs its own agent loop against Google Antigravity, `session/update` notifications
-stream thoughts, text and completed tool calls back to OpenCode; `request_permission` prompts are checked against
-OpenCode's permission rules, and any `opencode` MCP tool calls run inside OpenCode over the local Unix socket bridge
-before the turn finishes with `stopReason` and token usage.
-
-**Only `agy` talks to Google.** The plugin has no Google or Antigravity URL and makes no network request to them (a
-lint rule rejects network modules in `src/`); sign-in, tokens, model calls and telemetry stay inside `agy`, as when you
-use it in a terminal or in Zed. The plugin never reads `agy`'s credential files or calls its backend, names itself in
-`initialize` (`@josegalre/opencode-plugin-antigravity-acp`) rather than posing as another editor, and starts `agy` as
-`agy acp --disable-telemetry`. The plugin sends your new message and any opted-in `continue`. OpenCode's system
-prompt, earlier turns and the summary it replays after a compaction stay in OpenCode.
-
-**Lifecycle.** On its first start the plugin asks `agy` for its models, which opens and closes an ACP session without
-prompting; the list is saved. Later starts launch nothing: `agy` starts with the first Antigravity turn, and the session
-that turn opens refreshes the list. One `agy` process serves every project the OpenCode server has open; it closes
-after `idleTimeout` (10 minutes by default) with no active turns, or when the last project closes, and reopens
-conversations with `session/resume` on the next turn. While it runs, a conversation with no turn for `idleTimeout` is
-closed on its own, which also stops its `opencode` MCP server, and one you delete in OpenCode is closed at once. Each
-model's context window is taken from what `agy` reports during a turn and saved with the list.
+`"models": "all"` enables every model `agy` offers **at your own risk**. Under §8, third-party terms also apply,
+including [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms) for Claude.
+For direct Gemini use in third-party agents, Google recommends `gemini-api-key`. Ask questions on
+[Google's Antigravity forum](https://discuss.ai.google.dev/c/antigravity/64).
 
 ## Limits and roadmap
 
-- **Plans, modes and slash commands** that `agy` sends are not shown yet.
-- **File access and terminals** stay with `agy`. [Questions](#opencodes-tools-in-antigravity) use ACP forms in a
-  session; the plugin does not handle URL elicitation or requests outside a session.
-- **Output limit is an assumption** (65,536 tokens): `agy` does not report it. The context window is assumed to be
-  1,048,576 tokens only until a model has run a turn; then the window `agy` reports is used.
+- OpenCode does not yet display the plans, modes and slash commands `agy` advertises.
+- `agy` handles files and terminals. [Questions](#questions) support in-session ACP forms only.
+- `agy` does not report an output limit. The plugin assumes 65,536 tokens and uses a provisional context
+  window of 1,048,576 tokens until the model reports its own.
 
 ## Development
 
 ```bash
-pnpm install       # also points git at the hooks in .vite-hooks/
-pnpm ready         # format check, lint, type check and tests with coverage
-pnpm build         # dist/index.js, dependencies included
-pnpm smoke         # lists models and their thinking levels from your real `agy` without spending quota
-pnpm release       # publishes the version to the configured release server (see docs/releasing.md)
+pnpm install       # install dependencies and configure Git hooks
+pnpm ready         # check formatting, lint, types and test coverage
+pnpm build         # build dist/index.js and dist/tui.js
+pnpm smoke         # list models and thinking levels with your local agy, without spending quota
 ```
 
-The toolchain is [Vite+](https://viteplus.dev): formatting (Oxfmt), linting with type-aware rules (Oxlint), the type
-check (tsrs, the Rust port of the TypeScript 7 compiler, so there is no `typescript` package), tests (Vitest) and git
-hooks. Tests run against an ACP server that stands in for `agy` (`tests/fixtures/fake-agy.ts`), so they need neither
-`agy` nor a network.
+[Vite+](https://viteplus.dev) runs the checks. Tests use a local ACP server (`tests/fixtures/fake-agy.ts`)
+and need neither `agy` nor network access.
 
-Further reading: [AGENTS.md](AGENTS.md) for the rules and code conventions,
-[`docs/tools-bridge.md`](docs/tools-bridge.md) for the tools bridge's design,
-[`docs/verified-facts.md`](docs/verified-facts.md) for what was checked against the real `agy` and OpenCode, and
-[`docs/releasing.md`](docs/releasing.md) for releases and CI.
+[Contributing conventions](AGENTS.md) · [Tools bridge](docs/tools-bridge.md) ·
+[Verified CLI and OpenCode behavior](docs/verified-facts.md) · [Releases and CI](docs/releasing.md)
 
 ## License
 
-[MIT](LICENSE). The published file bundles `@agentclientprotocol/sdk` (Apache-2.0), `diff@9.0.0` (BSD-3-Clause)
-and `zod` (MIT); their licenses are in its header.
+[MIT](LICENSE). The server bundle includes `@agentclientprotocol/sdk` (Apache-2.0), `diff@9.0.0` (BSD-3-Clause)
+and `zod` (MIT). Its header contains their licenses.
