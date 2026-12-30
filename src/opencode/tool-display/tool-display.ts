@@ -13,6 +13,9 @@ import type { ToolCallContent, ToolCallUpdate } from '@agentclientprotocol/sdk';
  */
 const EDIT_NAME = `${PROVIDER_ID}.edit`;
 const READ_NAME = `${PROVIDER_ID}.read`;
+const SKILL_NAME = `${PROVIDER_ID}.skill`;
+
+const SKILL_FILE = /(?:^|[\\/])skills[\\/]([^\\/]+)[\\/]SKILL\.md$/i;
 
 const COMMAND = z.looseObject({
   CommandLine: z.string().min(1),
@@ -102,6 +105,14 @@ function mappedInput(call: ToolCallUpdate): ToolDisplay | undefined {
 
       const { Path, StartLine, EndLine, ...options } = parsed.data;
 
+      if (StartLine === undefined && EndLine === undefined && options['ByteOffset'] === undefined) {
+        const skill = skillName(Path);
+
+        if (skill !== undefined) {
+          return { name: SKILL_NAME, input: { ...options, id: skill, name: skill, path: Path } };
+        }
+      }
+
       const start = StartLine ?? 1;
 
       if (EndLine !== undefined && EndLine < start) break;
@@ -150,6 +161,12 @@ function mappedInput(call: ToolCallUpdate): ToolDisplay | undefined {
   }
 
   return undefined;
+}
+
+function skillName(path: string): string | undefined {
+  if (path.includes('://')) return undefined;
+
+  return SKILL_FILE.exec(path)?.[1]?.trim() || undefined;
 }
 
 function originalInput(call: ToolCallUpdate): ToolDisplay {

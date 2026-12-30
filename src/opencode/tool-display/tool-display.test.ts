@@ -72,6 +72,43 @@ describe('agy tools in the OpenCode stream', () => {
     expect(parts[0]?.type === 'tool-call' && JSON.parse(parts[0].input)).toEqual({ path: '/a', offset: 8, ByteOffset: 30 });
   });
 
+  it('pairs a skill read with its text result under the skill display name', () => {
+    const turn = createTurnTranslator();
+
+    const parts = [
+      ...turn.update({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'skill-read',
+        name: 'read_file',
+        title: 'Read SKILL.md',
+        rawInput: { Path: '/home/user/.agents/skills/pr/SKILL.md' },
+        status: 'in_progress',
+      }),
+      ...turn.update({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'skill-read',
+        status: 'completed',
+        rawOutput: '# PR skill instructions',
+      }),
+    ];
+
+    expect(parts).toMatchObject([
+      { type: 'tool-call', toolName: 'antigravity.skill', toolCallId: 'skill-read', providerExecuted: true },
+      {
+        type: 'tool-result',
+        toolName: 'antigravity.skill',
+        toolCallId: 'skill-read',
+        result: { type: 'text', value: '# PR skill instructions' },
+        isError: false,
+      },
+    ]);
+    expect(parts[0]?.type === 'tool-call' && JSON.parse(parts[0].input)).toEqual({
+      id: 'pr',
+      name: 'pr',
+      path: '/home/user/.agents/skills/pr/SKILL.md',
+    });
+  });
+
   it('leaves a daemon with agy and settles its row only once across a bridge handoff', () => {
     const turn = createTurnTranslator();
 
@@ -143,6 +180,54 @@ describe('agy tools in the OpenCode stream', () => {
     ['read_file', { Path: '/a', EndLine: 4 }, 'antigravity.read', { path: '/a', limit: 4 }],
     ['read_file', { Path: '/a', StartLine: 3, EndLine: 6 }, 'antigravity.read', { path: '/a', offset: 3, limit: 4 }],
     ['read_file', { Path: '/a', StartLine: 8, EndLine: 8 }, 'antigravity.read', { path: '/a', offset: 8, limit: 1 }],
+    [
+      'read_file',
+      { Path: '/home/user/.agents/skills/git-master/SKILL.md' },
+      'antigravity.skill',
+      { id: 'git-master', name: 'git-master', path: '/home/user/.agents/skills/git-master/SKILL.md' },
+    ],
+    [
+      'read_file',
+      { Path: 'C:\\Users\\user\\.agents\\skills\\pr\\skill.md' },
+      'antigravity.skill',
+      { id: 'pr', name: 'pr', path: 'C:\\Users\\user\\.agents\\skills\\pr\\skill.md' },
+    ],
+    [
+      'read_file',
+      { Path: 'skills/review/SKILL.md' },
+      'antigravity.skill',
+      { id: 'review', name: 'review', path: 'skills/review/SKILL.md' },
+    ],
+    [
+      'read_file',
+      { Path: '/home/user/.agents/skills/pr/SKILL.md', StartLine: 1, EndLine: 20 },
+      'antigravity.read',
+      { path: '/home/user/.agents/skills/pr/SKILL.md', offset: 1, limit: 20 },
+    ],
+    [
+      'read_file',
+      { Path: '/home/user/.agents/skills/pr/SKILL.md', ByteOffset: 100 },
+      'antigravity.read',
+      { path: '/home/user/.agents/skills/pr/SKILL.md', ByteOffset: 100 },
+    ],
+    [
+      'read_file',
+      { Path: '/home/user/.agents/skills/pr/reference.md' },
+      'antigravity.read',
+      { path: '/home/user/.agents/skills/pr/reference.md' },
+    ],
+    [
+      'read_file',
+      { Path: '/home/user/.agents/skills/   /SKILL.md' },
+      'antigravity.read',
+      { path: '/home/user/.agents/skills/   /SKILL.md' },
+    ],
+    [
+      'read_file',
+      { Path: 'https://example.invalid/skills/pr/SKILL.md' },
+      'antigravity.read',
+      { path: 'https://example.invalid/skills/pr/SKILL.md' },
+    ],
     ['write_file', { Path: '/a', Content: 'a\nb\n' }, 'write', { path: '/a', content: 'a\nb\n' }],
     [
       'edit_file',
