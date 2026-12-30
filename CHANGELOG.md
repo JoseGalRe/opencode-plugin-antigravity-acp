@@ -2,6 +2,14 @@
 
 <!-- cspell:words cemarta theshasha -->
 
+## 0.20.1
+
+### Patch Changes
+
+- Context added by other plugins through OpenCode's `experimental.step` hook stays out of prompts sent to `agy`,
+  including after automatic compaction. These messages no longer interrupt a turn waiting for a tool result.
+- Updates the ACP SDK to 2.16.1, OpenCode plugin types to 2.7.0, OpenTUI to 0.9.18 and `diff` to 10.0.1.
+
 ## 0.20.0
 
 ### Minor Changes
