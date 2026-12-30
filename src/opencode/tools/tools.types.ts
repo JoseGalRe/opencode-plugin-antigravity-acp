@@ -92,6 +92,54 @@ export type BridgeToolResult = {
 };
 
 /**
+ * One content item on an OpenCode tool result event (`session.tool.success`, `session.tool.failed`) or stored
+ * assistant tool part (`ctx.session.context`).
+ */
+export type StoredToolContent =
+  | {
+      /**
+       * Plain text output from the tool.
+       */
+      readonly type: 'text';
+      /**
+       * The output text.
+       */
+      readonly text: string;
+    }
+  | {
+      /**
+       * A file returned by the tool.
+       */
+      readonly type: 'file';
+      /**
+       * The file's URI or data URL.
+       */
+      readonly uri: string;
+      /**
+       * Its media type.
+       */
+      readonly mime: string;
+      /**
+       * Its filename, when OpenCode recorded one; `null` or `undefined` when unnamed.
+       */
+      readonly name?: string | null | undefined;
+    };
+
+/**
+ * The structured error OpenCode attaches to a failed tool event (`session.tool.failed`) or stored tool part.
+ */
+export type StoredToolError = {
+  /**
+   * OpenCode's error type (`tool.execution`, `permission.denied`, …).
+   */
+  readonly type: string;
+  /**
+   * The human-readable error message; empty falls back to `type`.
+   */
+  readonly message: string;
+};
+
+/**
  * The fixed texts the plugin gives `agy` about OpenCode's tools: the rules appended to its system prompt for a session
  * with the bridge (`opening` and `closing`, `_meta.antigravity.systemPrompt.append` on `session/new`), and the fixed
  * lines of the Code Mode catalog in `execute`'s description (`codemode` and `search`). Binding (terms of service): they

@@ -1,3 +1,5 @@
+import type { StoredToolContent, StoredToolError } from '../tools/tools.types.ts';
+
 /**
  * Maximum number of OpenCode-to-ACP session ID mappings kept in plugin storage.
  */
@@ -119,4 +121,68 @@ export type StoredMessage = {
    * The files attached to a user message; `undefined` for other kinds and for a message without files.
    */
   readonly files?: readonly StoredFile[] | undefined;
+  /**
+   * The stored content parts of an assistant message (`ctx.session.context`); `undefined` for other message kinds.
+   */
+  readonly content?: readonly StoredAssistantPart[] | undefined;
 };
+
+/**
+ * One stored part of an assistant message (`ctx.session.context`): only settled `tool` parts are read when recovering
+ * bridged tool results across an automatic compaction; text, reasoning and unsettled tools are skipped.
+ */
+export type StoredAssistantPart =
+  | {
+      /**
+       * A tool call part of an assistant message.
+       */
+      readonly type: 'tool';
+      /**
+       * The tool call ID (`opencode-…` for bridged calls).
+       */
+      readonly id: string;
+      /**
+       * `true` when the provider executed the tool itself; `false` or omitted when OpenCode executed it.
+       */
+      readonly executed?: boolean | undefined;
+      /**
+       * The tool call's stored execution state.
+       */
+      readonly state:
+        | {
+            /**
+             * The tool finished with output content.
+             */
+            readonly status: 'completed';
+            /**
+             * The tool's output items.
+             */
+            readonly content: readonly StoredToolContent[];
+          }
+        | {
+            /**
+             * The tool failed with a structured error.
+             */
+            readonly status: 'error';
+            /**
+             * The failure recorded by OpenCode.
+             */
+            readonly error: StoredToolError;
+            /**
+             * Partial output items recorded before the failure, when any.
+             */
+            readonly content?: readonly StoredToolContent[] | undefined;
+          }
+        | {
+            /**
+             * Any non-terminal tool state (`streaming`, `running`), ignored during recovery.
+             */
+            readonly status: 'streaming' | 'running';
+          };
+    }
+  | {
+      /**
+       * Text or reasoning parts of an assistant message, ignored during tool result recovery.
+       */
+      readonly type: 'text' | 'reasoning';
+    };

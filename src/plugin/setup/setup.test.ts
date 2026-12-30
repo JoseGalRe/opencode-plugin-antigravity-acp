@@ -86,7 +86,26 @@ type CompactionEvent =
       };
     }
   | { type: 'session.inbox.delivered' | 'session.inbox.cancelled'; data: { sessionID: string; inboxID: string } }
-  | { type: 'session.step.started'; data: { sessionID: string } }
+  | { type: 'session.step.started'; data: { sessionID: string; model: { id: string; providerID: string } } }
+  | {
+      type: 'session.tool.success';
+      data: {
+        sessionID: string;
+        id: string;
+        executed: boolean;
+        content: Array<{ type: 'text'; text: string } | { type: 'file'; uri: string; mime: string; name?: string }>;
+      };
+    }
+  | {
+      type: 'session.tool.failed';
+      data: {
+        sessionID: string;
+        id: string;
+        executed: boolean;
+        error: { type: string; message: string };
+        content?: Array<{ type: 'text'; text: string }>;
+      };
+    }
   | { type: 'session.execution.interrupted'; data: { sessionID: string; reason: 'user' } }
   | { type: 'session.deleted'; data: { sessionID: string } }
   | { type: 'session.revert.committed'; data: { sessionID: string; to: string } }
@@ -103,6 +122,18 @@ type SessionMessageStub = {
   type: string;
   text?: string;
   files?: Array<{ data: string; mime: string; name?: string; source: { type: string } }>;
+  content?: Array<
+    | { type: 'text' | 'reasoning' }
+    | {
+        type: 'tool';
+        id: string;
+        executed?: boolean;
+        state:
+          | { status: 'completed'; content: Array<{ type: 'text'; text: string }> }
+          | { status: 'error'; error: { type: string; message: string }; content?: Array<{ type: 'text'; text: string }> }
+          | { status: 'running' };
+      }
+  >;
   native?: Record<string, unknown>;
 };
 
@@ -402,6 +433,16 @@ const SKILL_TOOL = {
   },
 } as const;
 
+function checkpointCall(sessionID: string, summary = 'auto'): CallOptions {
+  return {
+    prompt: [
+      { role: 'user', content: [{ type: 'text', text: `<conversation-checkpoint>${summary}</conversation-checkpoint>` }] },
+    ],
+    headers: { [SESSION_HEADER]: sessionID },
+    tools: [SKILL_TOOL],
+  };
+}
+
 function finishOf(parts: readonly StreamPart[]): unknown {
   return parts.find((part) => part.type === 'finish')?.providerMetadata;
 }
@@ -636,7 +677,10 @@ describe('setup', () => {
     enqueue('old', 'already answered');
     deliver('old');
 
-    harness.emitEvent({ type: 'session.step.started', data: { sessionID } });
+    harness.emitEvent({
+      type: 'session.step.started',
+      data: { sessionID, model: { id: 'gemini-4-neon', providerID: 'antigravity' } },
+    });
 
     enqueue('control', '', 'compaction');
     deliver('control');
@@ -882,6 +926,170 @@ describe('setup', () => {
     });
 
     expect((late ? await collect(late.stream) : []).map((part) => part.type)).toEqual(['stream-start', 'finish']);
+  });
+
+  it('ends cleanly when OpenCode follows a mid-turn manual compaction with a checkpoint-only step', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+    const sessionID = 'ses_compact_checkpoint';
+    const checkpoint: CallOptions = {
+      prompt: [
+        { role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>compacted</conversation-checkpoint>' }] },
+      ],
+      headers: { [SESSION_HEADER]: sessionID },
+      tools: [SKILL_TOOL],
+    };
+
+    const parked = await model?.doStream({
+      ...checkpoint,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+    });
+
+    expect((parked ? await collect(parked.stream) : []).some((part) => part.type === 'tool-call')).toBe(true);
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'manual' } });
+
+    const compaction = { sessionID } as SessionHooks['compaction'];
+
+    await harness.sessionHooks.compaction?.(compaction);
+
+    expect(compaction.result?.summary).toContain('Conversation compacted.');
+
+    // OpenCode emits session.step.started for the follow-up antigravity step before calling doStream.
+    harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID } });
+    harness.emitEvent({
+      type: 'session.step.started',
+      data: { sessionID, model: { id: 'gemini-4-neon', providerID: 'antigravity' } },
+    });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const followUp = await model?.doStream(checkpoint);
+    const parts = followUp ? await collect(followUp.stream) : [];
+
+    expect(parts.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'finish']);
+    expect(textOf(parts)).toContain('Compacted the conversation');
+
+    // The settled marker is consumed once; a later checkpoint-only call is refused as before.
+    await expect(model?.doStream(checkpoint)).rejects.toThrow('new user input');
+  });
+
+  it('recovers bridged tool results across an automatic compaction (precomputed or foreground)', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+
+    async function park(sessionID: string): Promise<string> {
+      const stream = await model?.doStream({
+        prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+        headers: { [SESSION_HEADER]: sessionID },
+        tools: [SKILL_TOOL],
+      });
+      const call = (stream ? await collect(stream.stream) : []).find((part) => part.type === 'tool-call');
+
+      return call?.type === 'tool-call' ? call.toolCallId : '';
+    }
+
+    // 1. Precomputed summary: tool settlement events arrive before compaction without calling the compaction hook.
+    const successId = await park('ses_auto_tool_ok');
+
+    harness.emitEvent({
+      type: 'session.tool.success',
+      data: { sessionID: 'ses_auto_tool_ok', id: 'agy-own', executed: true, content: [{ type: 'text', text: 'ignored' }] },
+    });
+    harness.emitEvent({
+      type: 'session.tool.success',
+      data: { sessionID: 'ses_auto_tool_ok', id: successId, executed: false, content: [{ type: 'text', text: 'event ok' }] },
+    });
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto_tool_ok', reason: 'auto' } });
+    harness.emitEvent({ type: 'session.compaction.ended', data: { sessionID: 'ses_auto_tool_ok' } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const resumedOk = await model?.doStream(checkpointCall('ses_auto_tool_ok'));
+
+    expect(textOf(resumedOk ? await collect(resumedOk.stream) : [])).toContain('tool result: event ok');
+
+    // 2. Precomputed summary with a failed bridged tool.
+    const failedId = await park('ses_auto_tool_fail');
+
+    harness.emitEvent({
+      type: 'session.tool.failed',
+      data: {
+        sessionID: 'ses_auto_tool_fail',
+        id: failedId,
+        executed: false,
+        error: { type: 'tool.execution', message: 'tool broke' },
+      },
+    });
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto_tool_fail', reason: 'auto' } });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    const resumedFail = await model?.doStream(checkpointCall('ses_auto_tool_fail'));
+
+    expect(textOf(resumedFail ? await collect(resumedFail.stream) : [])).toContain('tool error: tool broke');
+
+    // 3. Foreground compaction hook falls back to ctx.session.context when tool events have not arrived yet.
+    const storedId = await park('ses_auto_tool_ctx');
+
+    harness.setSessionMessages([
+      {
+        type: 'assistant',
+        content: [
+          {
+            type: 'tool',
+            id: storedId,
+            executed: false,
+            state: { status: 'completed', content: [{ type: 'text', text: 'from context' }] },
+          },
+        ],
+      },
+    ]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto_tool_ctx', reason: 'auto' } });
+
+    await harness.sessionHooks.compaction?.({ sessionID: 'ses_auto_tool_ctx' } as SessionHooks['compaction']);
+
+    const resumedCtx = await model?.doStream(checkpointCall('ses_auto_tool_ctx'));
+
+    expect(textOf(resumedCtx ? await collect(resumedCtx.stream) : [])).toContain('tool result: from context');
+
+    // 4. Foreground compaction hook keeps tool results already collected from events when no user input follows.
+    const keptId = await park('ses_auto_tool_keep');
+
+    harness.setSessionMessages([{ type: 'assistant' }]);
+    harness.emitEvent({
+      type: 'session.tool.success',
+      data: { sessionID: 'ses_auto_tool_keep', id: keptId, executed: false, content: [{ type: 'text', text: 'kept' }] },
+    });
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto_tool_keep', reason: 'auto' } });
+
+    await harness.sessionHooks.compaction?.({ sessionID: 'ses_auto_tool_keep' } as SessionHooks['compaction']);
+
+    const resumedKept = await model?.doStream(checkpointCall('ses_auto_tool_keep'));
+
+    expect(textOf(resumedKept ? await collect(resumedKept.stream) : [])).toContain('tool result: kept');
+
+    // 5. Switching to another provider discards any pending recovery.
+    const otherId = await park('ses_auto_other_provider');
+
+    harness.emitEvent({
+      type: 'session.tool.success',
+      data: { sessionID: 'ses_auto_other_provider', id: otherId, executed: false, content: [{ type: 'text', text: 'x' }] },
+    });
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto_other_provider', reason: 'auto' } });
+    harness.emitEvent({
+      type: 'session.step.started',
+      data: { sessionID: 'ses_auto_other_provider', model: { id: 'gpt-5', providerID: 'openai' } },
+    });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(model?.doStream(checkpointCall('ses_auto_other_provider'))).rejects.toThrow('new user input');
   });
 
   it('ends the parked turn of a deleted session, closes its agy session and drops its saved ACP session ID', async () => {

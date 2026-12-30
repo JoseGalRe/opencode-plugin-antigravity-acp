@@ -1,9 +1,11 @@
 import { isConversationMessage } from '../prompt/prompt.ts';
+import { storedToolResult } from '../tools/tools.ts';
 
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
 
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { HeldFile, UserPart } from '../prompt/prompt.types.ts';
+import type { BridgeToolResult } from '../tools/tools.types.ts';
 import type { AgyTurnRef, ForkBoundary, SavedSession, SessionMessageRef, StoredMessage } from './sessions.types.ts';
 
 /**
@@ -192,6 +194,38 @@ export function pendingInputOf(messages: readonly StoredMessage[]): PromptMessag
   }
 
   return hasUserInput ? { role: 'user', content } : undefined;
+}
+
+/**
+ * The completed or failed results of bridged tools from the session's last assistant message, filtered to calls the
+ * parked turn is still awaiting. Used when an automatic compaction runs between a `tool-calls` step and the resuming
+ * model call, folding those results into `<conversation-checkpoint>`.
+ *
+ * @param messages The session's messages, oldest first, as `ctx.session.context` returns them.
+ * @param isPending Whether the parked turn still expects a result for a given tool call ID.
+ *
+ * @returns The matching results in part order; empty when the last assistant message has none.
+ */
+export function pendingToolResultsOf(
+  messages: readonly StoredMessage[],
+  isPending: (toolCallId: string) => boolean,
+): BridgeToolResult[] {
+  const last = messages.findLast((message) => message.type === 'assistant');
+  const results: BridgeToolResult[] = [];
+
+  for (const part of last?.content ?? []) {
+    if (part.type !== 'tool' || part.executed || !isPending(part.id)) {
+      continue;
+    }
+
+    if (part.state.status === 'completed') {
+      results.push({ toolCallId: part.id, result: storedToolResult(part.state.content) });
+    } else if (part.state.status === 'error') {
+      results.push({ toolCallId: part.id, result: storedToolResult(part.state.content, part.state.error) });
+    }
+  }
+
+  return results;
 }
 
 /**

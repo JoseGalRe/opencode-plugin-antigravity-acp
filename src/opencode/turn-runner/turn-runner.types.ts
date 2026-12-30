@@ -146,15 +146,32 @@ export type TurnRunner = {
    * @param sessionID The OpenCode session.
    * @param abortSignal Stops waiting: the returned promise rejects with the signal's reason.
    *
-   * @returns Resolves once the session has no open turn.
+   * @returns Resolves to `true` when an open turn was closed, or `false` when the session had none.
    *
    * @example
    * ```ts
-   * await turns.close(sessionID, options.abortSignal);
+   * const closed = await turns.close(sessionID, options.abortSignal);
    * await session.configure('model', modelId);
    * ```
    */
-  readonly close: (sessionID: string, abortSignal?: AbortSignal) => Promise<void>;
+  readonly close: (sessionID: string, abortSignal?: AbortSignal) => Promise<boolean>;
+  /**
+   * Whether the session has a live turn waiting for the result of a bridged tool call, including a cut parked turn
+   * kept until OpenCode brings the late result back.
+   *
+   * @param sessionID The OpenCode session.
+   * @param toolCallId The bridged `tool-call` ID to check (`opencode-…`).
+   *
+   * @returns `true` when the turn expects a result for `toolCallId`.
+   *
+   * @example
+   * ```ts
+   * if (turns.hasPending(sessionID, event.data.id)) {
+   *   rememberToolResult(sessionID, event);
+   * }
+   * ```
+   */
+  readonly hasPending: (sessionID: string, toolCallId: string) => boolean;
   /**
    * Starts an ACP turn for a session's new user input. A turn the session still has open is closed first (`close`).
    *

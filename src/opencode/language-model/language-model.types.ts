@@ -2,7 +2,7 @@ import type { AgyRuntime, AgySession, ForkSource, RequestPermission } from '../.
 import type { PromptMessage } from '../ai-sdk/ai-sdk.types.ts';
 import type { ModelScope } from '../models/models.types.ts';
 import type { HeldFile, StageFile } from '../prompt/prompt.types.ts';
-import type { ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
+import type { BridgeToolResult, ToolMatcher, ToolRegistry } from '../tools/tools.types.ts';
 
 /**
  * The request header that carries the OpenCode session ID to `doStream`; the `model.request` hook sets it.
@@ -14,6 +14,37 @@ export const SESSION_HEADER = 'x-antigravity-session';
  * sets it when a variant is selected.
  */
 export const VARIANT_HEADER = 'x-antigravity-variant';
+
+/**
+ * What the model call right after a compaction should do when OpenCode sends only `<conversation-checkpoint>`.
+ */
+export type CompactionRecovery =
+  | {
+      /**
+       * User input that an automatic compaction folded into its checkpoint, to start the turn with.
+       */
+      readonly kind: 'input';
+      /**
+       * The user input as one prompt message.
+       */
+      readonly message: PromptMessage;
+    }
+  | {
+      /**
+       * Bridged tool results from a parked turn that an automatic compaction folded into its checkpoint.
+       */
+      readonly kind: 'tool-results';
+      /**
+       * The results to hand back to the parked turn.
+       */
+      readonly results: readonly BridgeToolResult[];
+    }
+  | {
+      /**
+       * A manual compaction closed the parked turn; OpenCode's follow-up checkpoint step has nothing left to run.
+       */
+      readonly kind: 'settled';
+    };
 
 /**
  * What a language model needs to run turns.
@@ -126,15 +157,16 @@ export type LanguageModelContext = {
    */
   readonly heldFiles?: (sessionID: string) => Promise<readonly HeldFile[]>;
   /**
-   * Takes the user input that OpenCode's own compaction left only inside its checkpoint (`pendingInputOf`), and
-   * forgets it. Called once per model call: the input starts the turn only when the call brings no new input and no
-   * tool results; any other call drops it as stale. Omitted: no input is recovered.
+   * Takes what OpenCode's compaction folded into its checkpoint (user input from an automatic compaction, bridged tool
+   * results of a parked turn, or notice that a manual compaction already closed the parked turn), and forgets it.
+   * Called once per model call; any call that brings its own input or tool results drops a stale recovery. Omitted:
+   * nothing is recovered.
    *
    * @param sessionID The OpenCode session ID.
    * @param wait Whether the call brings nothing but OpenCode's checkpoint. Then, when the compaction is not known yet
    * (its events reach the plugin a little after OpenCode publishes them), it waits a bounded time for it.
    *
-   * @returns Resolves to the input as one user prompt message, or `undefined` when none waits; it does not reject.
+   * @returns Resolves to the recovery action, or `undefined` when none waits; it does not reject.
    *
    * @example
    * ```ts
@@ -147,11 +179,11 @@ export type LanguageModelContext = {
    *
    *   pendingInputs.delete(sessionID);
    *
-   *   return pending?.message;
+   *   return pending?.recovery;
    * },
    * ```
    */
-  readonly takePendingInput?: (sessionID: string, wait: boolean) => Promise<PromptMessage | undefined>;
+  readonly takePendingInput?: (sessionID: string, wait: boolean) => Promise<CompactionRecovery | undefined>;
   /**
    * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
    *

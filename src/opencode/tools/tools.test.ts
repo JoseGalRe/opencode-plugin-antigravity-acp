@@ -5,6 +5,7 @@ import {
   codemodeCatalog,
   firstSentence,
   isBridgedToolName,
+  storedToolResult,
   toCallToolResult,
   toolMatcher,
   toolResultsOf,
@@ -596,6 +597,35 @@ describe('toCallToolResult', () => {
         { type: 'text', text: 'https://example.com/a.png' },
         { type: 'text', text: '[file-id]' },
       ],
+    });
+  });
+});
+
+describe('storedToolResult', () => {
+  it('maps stored text, file and error results into MCP tool results', () => {
+    expect(
+      storedToolResult([
+        { type: 'text', text: 'done' },
+        { type: 'file', uri: 'file:///repo/a.png', mime: 'image/png', name: 'a.png' },
+      ]),
+    ).toEqual({
+      content: [
+        { type: 'text', text: 'done' },
+        { type: 'text', text: 'file:///repo/a.png' },
+      ],
+    });
+
+    expect(storedToolResult([{ type: 'text', text: 'partial' }], { type: 'tool.execution', message: 'boom' })).toEqual({
+      content: [
+        { type: 'text', text: 'boom' },
+        { type: 'text', text: 'partial' },
+      ],
+      isError: true,
+    });
+
+    expect(storedToolResult(undefined, { type: 'permission.denied', message: '' })).toEqual({
+      content: [{ type: 'text', text: 'permission.denied' }],
+      isError: true,
     });
   });
 });

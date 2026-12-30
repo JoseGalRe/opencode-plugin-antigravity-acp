@@ -236,11 +236,11 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
     });
   }
 
-  async function close(sessionID: string, abortSignal?: AbortSignal): Promise<void> {
+  async function close(sessionID: string, abortSignal?: AbortSignal): Promise<boolean> {
     const previous = turns.get(sessionID);
 
     if (!previous) {
-      return;
+      return false;
     }
 
     cancel(previous, CANCELLED.closed);
@@ -268,10 +268,17 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
     }
 
     drop(previous);
+
+    return true;
   }
 
   return {
     close,
+    hasPending: (sessionID, toolCallId) => {
+      const turn = turns.get(sessionID);
+
+      return turn !== undefined && (turn.pending.has(toolCallId) || (turn.keep && turn.issued.has(toolCallId)));
+    },
     start: async (sessionID, run, abortSignal, agySessionId) => {
       await close(sessionID, abortSignal);
 
