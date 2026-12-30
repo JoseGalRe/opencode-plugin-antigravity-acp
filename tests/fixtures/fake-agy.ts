@@ -23,7 +23,8 @@
 // arguments) calls `<tool>` on the `opencode` server: a pending `tool_call` named `mcp_opencode_<tool>` (or
 // `mcp_opencode_b4823f84_<tool>` when the prompt also says `disambiguated`), a permission
 // request, then `tools/call` with agy's `_meta`; the turn ends with `tool result: <text>`. `twice` makes the same call
-// again after the first answer (`tool result: <first> | <second>`). `mcp-timeout:<ms>` cuts the call after that long,
+// again after the first answer (`tool result: <first> | <second>`). `parallel` starts both calls together.
+// `mcp-timeout:<ms>` cuts the call after that long,
 // as agy's 3-minute limit does (`notifications/cancelled`); a `session/cancel` within 200 ms ends the turn
 // `cancelled`, otherwise it goes on. `manual-mcp` makes the call through a server started like one from
 // `mcp_config.json`: the `opencode` entry's command and script with the bridge flag, none of its socket, session or
@@ -870,6 +871,25 @@ async function callOpenCode(
   }
 
   await update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: 'in_progress' });
+
+  if (text.includes('parallel')) {
+    const results = await Promise.all([
+      callOnce(sessionId, server, tool, args, text, cancelled),
+      callOnce(sessionId, server, tool, args, text, cancelled),
+    ]);
+
+    await update({ sessionUpdate: 'tool_call_update', toolCallId: toolCall.toolCallId, status: 'completed' });
+
+    for (const result of results) {
+      if (result.kind !== 'result') {
+        return { stopReason: 'cancelled' };
+      }
+
+      await say(`tool ${result.isError ? 'error' : 'result'}: ${result.output}\n`);
+    }
+
+    return { stopReason: 'end_turn' };
+  }
 
   const outputs: string[] = [];
 

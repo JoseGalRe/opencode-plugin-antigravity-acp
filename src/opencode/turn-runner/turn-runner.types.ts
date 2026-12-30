@@ -156,13 +156,13 @@ export type TurnRunner = {
    */
   readonly close: (sessionID: string, abortSignal?: AbortSignal) => Promise<boolean>;
   /**
-   * Whether the session has a live turn waiting for the result of a bridged tool call, including a cut parked turn
-   * kept until OpenCode brings the late result back.
+   * Whether the session can accept this bridged result, including when a parked turn ended and its closing parts
+   * await delivery. Safe to repeat: the lookup neither consumes a result nor resumes the turn.
    *
    * @param sessionID The OpenCode session.
    * @param toolCallId The bridged `tool-call` ID to check (`opencode-…`).
    *
-   * @returns `true` when the turn expects a result for `toolCallId`.
+   * @returns `true` for an open call or an outstanding ID from the last parked step.
    *
    * @example
    * ```ts

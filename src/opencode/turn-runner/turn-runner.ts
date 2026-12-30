@@ -277,7 +277,8 @@ export function createTurnRunner(options: TurnRunnerOptions = {}): TurnRunner {
     hasPending: (sessionID, toolCallId) => {
       const turn = turns.get(sessionID);
 
-      return turn !== undefined && (turn.pending.has(toolCallId) || (turn.keep && turn.issued.has(toolCallId)));
+      // Ending ACP clears pending calls, but the last parked step still needs to drain the buffered output.
+      return turn !== undefined && (turn.pending.has(toolCallId) || turn.awaiting.has(toolCallId));
     },
     start: async (sessionID, run, abortSignal, agySessionId) => {
       await close(sessionID, abortSignal);

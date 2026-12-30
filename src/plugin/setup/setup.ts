@@ -296,7 +296,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     return promise.finally(stopWaiting);
   }
 
-  async function takePendingInput(sessionID: string, wait: boolean): Promise<CompactionRecovery | undefined> {
+  async function takeCompactionRecovery(sessionID: string, wait: boolean): Promise<CompactionRecovery | undefined> {
     await rewinds.get(sessionID);
 
     // OpenCode can apply a summary prepared in the background and call the model before its compaction events reach
@@ -365,7 +365,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
         savedSessionId,
         forkSource,
         heldFiles,
-        takePendingInput,
+        takeCompactionRecovery,
         onSessionId: learnSessionId,
         onTurnEnd: endTurn,
       });
@@ -555,6 +555,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     // Only a compaction the user asked for runs in `agy`: one OpenCode starts on its own, or one whose reason never
     // arrives, is answered here.
     const reason = await compactionReasons.reasonFor(event.sessionID, COMPACTION_REASON_TIMEOUT);
+    const pending = pendingInputs.get(event.sessionID);
     const savedId = reason === 'manual' ? savedSessionId(event.sessionID) : undefined;
 
     const session =
@@ -567,8 +568,6 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
       // A foreground compaction can also recover messages admitted before this plugin started, or bridged tool results
       // whose events have not reached `watchEvents` yet. A background precomputation has no start event: never snapshot
       // the current conversation on its behalf.
-      const pending = pendingInputs.get(event.sessionID);
-
       if (reason === 'auto' && pending) {
         try {
           const messages = await context.session.context({ sessionID: event.sessionID });
@@ -576,13 +575,19 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
           if (message) {
             pending.recovery = { kind: 'input', message };
-          } else if (!pending.recovery) {
-            const results = pendingToolResultsOf(messages, (toolCallId) =>
-              runtime.turns.hasPending(event.sessionID, toolCallId),
-            );
+          } else if (!pending.recovery || pending.recovery.kind === 'tool-results') {
+            // Events may cover only some parallel calls. Fill in missing IDs without replacing a recorded result.
+            const recorded = pending.recovery?.results ?? [];
+            const known = new Set(recorded.map((result) => result.toolCallId));
 
-            if (results.length > 0) {
-              pending.recovery = { kind: 'tool-results', results };
+            function isMissing(toolCallId: string): boolean {
+              return !known.has(toolCallId) && runtime.turns.hasPending(event.sessionID, toolCallId);
+            }
+
+            const missing = pendingToolResultsOf(messages, isMissing);
+
+            if (missing.length > 0) {
+              pending.recovery = { kind: 'tool-results', results: [...recorded, ...missing] };
             }
           }
         } catch (error: unknown) {
@@ -606,8 +611,8 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
     // Manual compaction mid-turn cancels the parked turn, while OpenCode's runner still follows the `tool-calls` step
     // with one checkpoint-only model call. Let that step finish cleanly without calling `agy`.
-    if (interrupted) {
-      pendingInputs.set(event.sessionID, { recovery: { kind: 'settled' } });
+    if (interrupted && pending && pendingInputs.get(event.sessionID) === pending) {
+      pending.recovery = { kind: 'settled' };
       notifyInputWaiters(event.sessionID);
     }
 
@@ -736,7 +741,8 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
             pendingInputs.set(sessionID, { recovery });
             notifyInputWaiters(sessionID);
           } else {
-            pendingInputs.delete(sessionID);
+            // The hook may finish after interruption or another compaction. Give it only its own entry to update.
+            pendingInputs.set(sessionID, { recovery: undefined });
           }
 
           deliveredInputs.delete(sessionID);
@@ -769,7 +775,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
           stepToolResults.delete(sessionID);
 
           // Another provider's step will never call our `doStream` to consume the recovery; our own step's `doStream`
-          // clears it in `takePendingInput`, and `session.step.started` can arrive before `doStream` runs.
+          // clears it in `takeCompactionRecovery`, and `session.step.started` can arrive before `doStream` runs.
           if (event.data.model.providerID !== PROVIDER_ID) {
             pendingInputs.delete(sessionID);
           }

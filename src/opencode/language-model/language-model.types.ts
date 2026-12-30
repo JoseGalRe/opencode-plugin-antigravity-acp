@@ -170,7 +170,7 @@ export type LanguageModelContext = {
    *
    * @example
    * ```ts
-   * takePendingInput: async (sessionID, wait) => {
+   * takeCompactionRecovery: async (sessionID, wait) => {
    *   if (wait && !pendingInputs.has(sessionID)) {
    *     await compactionStarted(sessionID, PENDING_INPUT_TIMEOUT);
    *   }
@@ -183,7 +183,7 @@ export type LanguageModelContext = {
    * },
    * ```
    */
-  readonly takePendingInput?: (sessionID: string, wait: boolean) => Promise<CompactionRecovery | undefined>;
+  readonly takeCompactionRecovery?: (sessionID: string, wait: boolean) => Promise<CompactionRecovery | undefined>;
   /**
    * Records the ACP session ID that `agy` opened or resumed for an OpenCode session, so later restarts can resume it.
    *

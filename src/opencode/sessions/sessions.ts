@@ -211,6 +211,7 @@ export function pendingToolResultsOf(
   isPending: (toolCallId: string) => boolean,
 ): BridgeToolResult[] {
   const last = messages.findLast((message) => message.type === 'assistant');
+
   const results: BridgeToolResult[] = [];
 
   for (const part of last?.content ?? []) {

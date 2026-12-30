@@ -705,6 +705,31 @@ describe('createTurnRunner', () => {
     expect(turns.hasPending('ses_1', id)).toBe(false);
   });
 
+  it('keeps the last parked call recoverable when ACP ends before its result arrives', async () => {
+    const turns = runner();
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+    const skill = fakeCall('skill');
+
+    turns.call('ses_1', skill.call);
+
+    const id = toolCallId(await readAll(stream));
+
+    turn.fail(new Error('connection closed'));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    expect(turns.hasPending('ses_1', id)).toBe(true);
+
+    const resumed = turns.resume('ses_1', [{ toolCallId: id, result: RESULT }]);
+
+    expect(await readAll(resumed)).toEqual([
+      { type: 'stream-start', warnings: [] },
+      { type: 'error', error: new Error('connection closed') },
+    ]);
+
+    expect(turns.hasPending('ses_1', id)).toBe(false);
+  });
+
   it('cancels a parked turn after its time limit', async () => {
     const turns = runner({ ttl: 10 });
     const turn = fakeTurn();

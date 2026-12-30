@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 
+import * as compactionModule from '../../opencode/compaction/compaction.ts';
 import { SESSION_HEADER, VARIANT_HEADER } from '../../opencode/language-model/language-model.types.ts';
 import { TOOLS_PROMPT, TOOLS_RULES } from '../../opencode/tools/tools.types.ts';
 
@@ -935,6 +936,7 @@ describe('setup', () => {
 
     const model = languageModelOf(harness);
     const sessionID = 'ses_compact_checkpoint';
+
     const checkpoint: CallOptions = {
       prompt: [
         { role: 'user', content: [{ type: 'text', text: '<conversation-checkpoint>compacted</conversation-checkpoint>' }] },
@@ -977,6 +979,85 @@ describe('setup', () => {
     await expect(model?.doStream(checkpoint)).rejects.toThrow('new user input');
   });
 
+  it('discards manual recovery when execution stops during /compact', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_stopped_during_compact';
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+    const checkpoint = checkpointCall(sessionID);
+
+    const parked = await model?.doStream({
+      ...checkpoint,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'use-opencode:skill' }] }],
+    });
+
+    expect(parked && (await collect(parked.stream)).some((part) => part.type === 'tool-call')).toBe(true);
+
+    const { compactAgySession } = compactionModule;
+
+    vi.spyOn(compactionModule, 'compactAgySession').mockImplementationOnce((session) => {
+      const running = compactAgySession(session);
+
+      harness.emitEvent({ type: 'session.execution.interrupted', data: { sessionID, reason: 'user' } });
+
+      return running;
+    });
+
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'manual' } });
+    await harness.sessionHooks.compaction?.({ sessionID } as SessionHooks['compaction']);
+
+    await expect(model?.doStream(checkpoint)).rejects.toThrow('new user input');
+  });
+
+  it('combines partial tool events with the stored results of parallel calls during compaction', async () => {
+    const harness = createHarness();
+    const sessionID = 'ses_parallel';
+
+    cleanups.push(await setup(harness.context));
+
+    const model = languageModelOf(harness);
+    const checkpoint = checkpointCall(sessionID);
+
+    const parked = await model?.doStream({
+      ...checkpoint,
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'parallel use-opencode:skill' }] }],
+    });
+
+    const calls = parked ? (await collect(parked.stream)).filter((part) => part.type === 'tool-call') : [];
+
+    const [first, second] = calls;
+
+    if (!first || !second) {
+      throw new Error('Expected two parallel calls');
+    }
+
+    harness.emitEvent({
+      type: 'session.tool.success',
+      data: { sessionID, id: first.toolCallId, executed: false, content: [{ type: 'text', text: 'first' }] },
+    });
+    harness.setSessionMessages([
+      {
+        type: 'assistant',
+        content: [
+          { type: 'tool', id: first.toolCallId, state: { status: 'completed', content: [{ type: 'text', text: 'first' }] } },
+          {
+            type: 'tool',
+            id: second.toolCallId,
+            state: { status: 'error', error: { type: 'permission.denied', message: 'denied' } },
+          },
+        ],
+      },
+    ]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+    await harness.sessionHooks.compaction?.({ sessionID } as SessionHooks['compaction']);
+
+    const resumed = await model?.doStream(checkpoint);
+
+    expect(resumed && textOf(await collect(resumed.stream))).toBe('tool result: first\ntool error: denied\n');
+  });
+
   it('recovers bridged tool results across an automatic compaction (precomputed or foreground)', async () => {
     const harness = createHarness();
 
@@ -990,6 +1071,7 @@ describe('setup', () => {
         headers: { [SESSION_HEADER]: sessionID },
         tools: [SKILL_TOOL],
       });
+
       const call = (stream ? await collect(stream.stream) : []).find((part) => part.type === 'tool-call');
 
       return call?.type === 'tool-call' ? call.toolCallId : '';
@@ -1075,7 +1157,29 @@ describe('setup', () => {
 
     expect(textOf(resumedKept ? await collect(resumedKept.stream) : [])).toContain('tool result: kept');
 
-    // 5. Switching to another provider discards any pending recovery.
+    // 5. New input already delivered to the session wins over older tool results in the stored history.
+    const sessionID = 'ses_new_input';
+    const id = await park(sessionID);
+
+    harness.emitEvent({
+      type: 'session.inbox.enqueued',
+      data: { sessionID, inboxID: 'new', item: { type: 'user', payload: { text: 'change course' } } },
+    });
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: 'new' } });
+    harness.setSessionMessages([
+      {
+        type: 'assistant',
+        content: [{ type: 'tool', id, state: { status: 'completed', content: [{ type: 'text', text: 'old' }] } }],
+      },
+    ]);
+    harness.emitEvent({ type: 'session.compaction.started', data: { sessionID, reason: 'auto' } });
+    await harness.sessionHooks.compaction?.({ sessionID } as SessionHooks['compaction']);
+
+    const changed = await model?.doStream(checkpointCall(sessionID));
+
+    expect(changed && textOf(await collect(changed.stream))).toContain('echo: change course');
+
+    // 6. Switching to another provider discards any pending recovery.
     const otherId = await park('ses_auto_other_provider');
 
     harness.emitEvent({

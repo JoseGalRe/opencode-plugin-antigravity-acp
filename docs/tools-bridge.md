@@ -173,8 +173,10 @@ an MCP server's requests from the capabilities `agy` advertises to that server: 
     step with one checkpoint-only `doStream`; the plugin records that the parked turn settled and ends that follow-up
     step locally with a short visible notice and `finish` `stop` (preventing both the "no new user input" error and
     OpenCode's empty-response synthetic continuation nudge) without calling `agy`.
-  - When an automatic compaction runs while a turn is parked, the plugin recovers the bridged tool results from
-    `session.tool.success` / `session.tool.failed` (or `ctx.session.context` in the foreground hook) and resumes the
-    parked turn when the checkpoint-only `doStream` arrives.
-    A failed compaction, a step on another provider (`session.step.started` with a different `providerID`), the end of
-    execution or deletion discards the pending recovery.
+  - For automatic compaction, the plugin records `session.tool.success` and `session.tool.failed`. The foreground
+    hook fills in missing parallel results by call ID from `ctx.session.context`. New user input takes priority.
+    Embedded images return as MCP images, other embedded files as labels, and external references as URIs.
+    A checkpoint-only `doStream` resumes the parked turn or drains its buffered output if ACP has already ended.
+
+  A failed compaction, a step on another provider (`session.step.started` with a different `providerID`), the end of
+  execution or deletion discards the pending recovery, even when `/compact` finishes later.

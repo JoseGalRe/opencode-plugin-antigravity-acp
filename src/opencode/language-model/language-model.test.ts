@@ -329,7 +329,7 @@ describe('createLanguageModel', () => {
     const model = createLanguageModel(
       'gemini-4-neon',
       modelContext(startRuntime(), {
-        takePendingInput: (sessionID, wait) => {
+        takeCompactionRecovery: (sessionID, wait) => {
           const input = pending.get(sessionID);
 
           taken.push(`${sessionID} ${wait ? 'waits' : 'takes'}`);
@@ -380,7 +380,7 @@ describe('createLanguageModel', () => {
       modelContext(startRuntime({ bridge: true }), {
         tools: true,
         requestPermission: allowAll,
-        takePendingInput: (sessionID) => {
+        takeCompactionRecovery: (sessionID) => {
           const entry = recovered.get(sessionID);
 
           recovered.delete(sessionID);

@@ -63,7 +63,7 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
     // Only a call that brings nothing but a checkpoint waits: OpenCode's compaction events may not have reached the
     // plugin yet when it applied a summary prepared in the background.
     const checkpointOnly = sent.length === 0 && results.length === 0 && hasCheckpoint(options.prompt);
-    const pending = await context.takePendingInput?.(sessionID, checkpointOnly);
+    const pending = await context.takeCompactionRecovery?.(sessionID, checkpointOnly);
 
     const recoveredResults = checkpointOnly && context.tools && pending?.kind === 'tool-results' ? pending.results : [];
     const toolResults = results.length > 0 ? results : recoveredResults;
