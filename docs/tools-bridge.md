@@ -168,4 +168,13 @@ an MCP server's requests from the capabilities `agy` advertises to that server: 
   Events reach the plugin a little after OpenCode publishes them, and a precomputed summary runs no hook that would
   wait for them: a `doStream` that brings only the checkpoint, with no input recorded yet, waits at most 1 s
   (`PENDING_INPUT_TIMEOUT`) for `session.compaction.started` before it refuses the call.
-  A failed compaction, a new assistant step, the end of execution or deletion discards it.
+  Compaction can also run between a parked `tool-calls` step and its resuming `doStream`:
+  - When a manual compaction closes a parked turn and compacts `agy`, OpenCode's runner still follows the `tool-calls`
+    step with one checkpoint-only `doStream`; the plugin records that the parked turn settled and ends that follow-up
+    step locally with a short visible notice and `finish` `stop` (preventing both the "no new user input" error and
+    OpenCode's empty-response synthetic continuation nudge) without calling `agy`.
+  - When an automatic compaction runs while a turn is parked, the plugin recovers the bridged tool results from
+    `session.tool.success` / `session.tool.failed` (or `ctx.session.context` in the foreground hook) and resumes the
+    parked turn when the checkpoint-only `doStream` arrives.
+    A failed compaction, a step on another provider (`session.step.started` with a different `providerID`), the end of
+    execution or deletion discards the pending recovery.

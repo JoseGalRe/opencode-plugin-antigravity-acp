@@ -66,6 +66,14 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Turns, usage and compaction
 
+- Checked 2026-12-29 with `agy acp` 1.6.5 (`gemini-helium` `low`/`medium`, `gemini-4-neon` `medium`/`xhigh`): when a
+  `run_command` backgrounds after `WaitMsBeforeAsync` and the model streams an interim message before waiting for it to
+  finish, `agy` emits `usage_update` (carrying `_meta.antigravity.turnUsage`) once right after every completed internal
+  model step — never between chunks of the same thought or message step — while the background `run_command` stays
+  `in_progress` until it exits and settles via `tool_call_update`. Closing the open `text`/`reasoning` block on
+  `usage_update` emits `text-end`/`reasoning-end` immediately so OpenCode persists the text and emits
+  `session.text.ended` while the background command is still running instead of leaving the text block open until the
+  next step.
 - Checked 2026-12-22 with `agy acp` 1.6.2 (`gemini-helium`, `thought_level` `low`). Neither `initialize` nor
   `available_commands_update` advertised a way to retry a finished turn. [ACP v1](https://agentclientprotocol.com/protocol/v1/session-setup#resuming-sessions)
   describes `session/resume` as restoring the session. After `end_turn`, sending `continue` through `session/prompt`
@@ -280,6 +288,19 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
   starts: wait for it in the hook. `opencode api session.compact --param sessionID=… -d '{}'` starts a manual one.
 - After a compaction, the next request starts with a user message holding the summary in
   `<conversation-checkpoint>…</conversation-checkpoint>`.
+- Observed 2026-12-29 in an OpenCode 2.6.7 session DB (`session_message` / `session_part`), `agy acp` 1.6.5 logs, and
+  verified end to end with OpenCode 2.7.0 (`serve` + `fake-agy.ts`):
+  when a manual compaction (`reason: "manual"`) runs between a parked `tool-calls` step (`finish: "tool-calls"`,
+  bridged `execute` completed) and the resuming step, `compaction` closes the parked turn and runs `/compact` in `agy`,
+  after which OpenCode's `SessionRunner.drain` still starts one follow-up `doStream` step carrying only
+  `<conversation-checkpoint>…</conversation-checkpoint>` (without the pre-compaction `tool-result` or new user input).
+  Returning an empty `finish: "stop"` stream for that step causes OpenCode 2.7.0 to inject a `synthetic` retry message
+  (`Your previous response had no visible output. Continue and produce a visible response.`) and start another model
+  call; returning a short local text notice with `finish: "stop"` goes straight to `idle` (`succeeded`) without calling
+  `agy`. When manual compaction runs while idle, OpenCode goes straight to `idle` (`succeeded`) without calling
+  `doStream`. OpenCode also triggers `auto` compactions between a `tool-calls` step and the resuming step, folding the
+  settled tool results into `<conversation-checkpoint>` as well, and emits `session.step.started` (with
+  `model.providerID`) when dispatching the follow-up step before `doStream` runs.
 - A compaction that starts on a new user message keeps that message (`metadata.keepID`) only as text in the
   checkpoint's `<recent-context>` (`[User]: o?`): history is read from the compaction on, and the kept messages
   come before it. So the request after it holds no user message of its own. Seen 2026-12-14 in an OpenCode session
