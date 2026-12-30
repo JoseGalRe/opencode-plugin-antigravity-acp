@@ -5,12 +5,17 @@ import { bridgeableTools, toolResultsOf } from '../tools/tools.ts';
 
 import { SESSION_HEADER, VARIANT_HEADER } from './language-model.types.ts';
 
-import type { CallOptions, LanguageModel, StreamResult } from '../ai-sdk/ai-sdk.types.ts';
+import type { CallOptions, LanguageModel, StreamPart, StreamResult } from '../ai-sdk/ai-sdk.types.ts';
 import type { HeldFiles } from '../prompt/prompt.types.ts';
 import type { RunTurn } from '../turn-runner/turn-runner.types.ts';
 import type { LanguageModelContext } from './language-model.types.ts';
 import type { ContentBlock, PromptResponse, SessionUpdate } from '@agentclientprotocol/sdk';
 
+/**
+ * Local reply for the checkpoint-only follow-up step OpenCode runs after a manual compaction closes a parked turn.
+ * Emitting visible text avoids OpenCode's empty-response continuation nudge without calling `agy`.
+ */
+const COMPACTION_SETTLED_TEXT = 'Compacted the conversation; the previous turn stopped here. Send a message to continue.';
 /**
  * Only the exact diagnostic in the report is eligible for a continuation. A 404 alone says nothing about
  * whether the resource will become available again.
@@ -57,17 +62,27 @@ export function createLanguageModel(modelId: string, context: LanguageModelConte
 
     // Only a call that brings nothing but a checkpoint waits: OpenCode's compaction events may not have reached the
     // plugin yet when it applied a summary prepared in the background.
-    const awaitInput = sent.length === 0 && results.length === 0 && hasCheckpoint(options.prompt);
-    const pending = await context.takePendingInput?.(sessionID, awaitInput);
+    const checkpointOnly = sent.length === 0 && results.length === 0 && hasCheckpoint(options.prompt);
+    const pending = await context.takePendingInput?.(sessionID, checkpointOnly);
 
-    if (results.length > 0) {
+    const recoveredResults = checkpointOnly && context.tools && pending?.kind === 'tool-results' ? pending.results : [];
+    const toolResults = results.length > 0 ? results : recoveredResults;
+
+    if (toolResults.length > 0) {
       // No new user input: the model call that brings back the results of the tools a parked turn asked for.
-      return { stream: context.runtime.turns.resume(sessionID, results, options.abortSignal) };
+      return { stream: context.runtime.turns.resume(sessionID, toolResults, options.abortSignal) };
+    }
+
+    if (checkpointOnly && pending?.kind === 'settled') {
+      // A manual compaction already closed the parked turn; finish OpenCode's follow-up step locally.
+      return { stream: settledCompactionStream() };
     }
 
     // Right after OpenCode compacted on its own, the input that started this call is only in the checkpoint.
     const prompt =
-      sent.length === 0 && pending ? await toAcpPrompt([pending], context.stageFile, context.runtime.embedsMedia) : sent;
+      sent.length === 0 && pending?.kind === 'input'
+        ? await toAcpPrompt([pending.message], context.stageFile, context.runtime.embedsMedia)
+        : sent;
 
     if (prompt.length === 0) {
       throw new Error('Antigravity runs a turn only for new user input; this request has none');
@@ -213,6 +228,26 @@ function terminalWarning(
   });
 
   return supplied.join('').includes(warning) ? undefined : warning;
+}
+
+function settledCompactionStream(): ReadableStream<StreamPart> {
+  return new ReadableStream<StreamPart>({
+    start: (controller) => {
+      controller.enqueue({ type: 'stream-start', warnings: [] });
+      controller.enqueue({ type: 'text-start', id: 'text-1' });
+      controller.enqueue({ type: 'text-delta', id: 'text-1', delta: COMPACTION_SETTLED_TEXT });
+      controller.enqueue({ type: 'text-end', id: 'text-1' });
+      controller.enqueue({
+        type: 'finish',
+        finishReason: { unified: 'stop', raw: 'end_turn' },
+        usage: {
+          inputTokens: { total: 0, noCache: 0, cacheRead: undefined, cacheWrite: undefined },
+          outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+        },
+      });
+      controller.close();
+    },
+  });
 }
 
 function header(headers: CallOptions['headers'], name: string): string | undefined {

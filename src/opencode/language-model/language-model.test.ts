@@ -19,7 +19,7 @@ import type { AgyRuntime, AgySession, RequestPermission } from '../../agy/runtim
 import type { CallOptions, PromptMessage, StreamPart } from '../ai-sdk/ai-sdk.types.ts';
 import type { AgyCatalog } from '../models/models.types.ts';
 import type { RegistryTool, ToolRegistry, ToolResultOutput } from '../tools/tools.types.ts';
-import type { LanguageModelContext } from './language-model.types.ts';
+import type { CompactionRecovery, LanguageModelContext } from './language-model.types.ts';
 import type { RequestPermissionRequest } from '@agentclientprotocol/sdk';
 
 const FAKE_AGY = fileURLToPath(new URL('../../../tests/fixtures/fake-agy.ts', import.meta.url));
@@ -318,9 +318,10 @@ describe('createLanguageModel', () => {
   });
 
   it('starts the turn with the input OpenCode’s compaction folded into its checkpoint, once', async () => {
-    const pending = new Map<string, PromptMessage>([
-      ['ses_compacted', { role: 'user', content: [{ type: 'text', text: 'o?' }] }],
-      ['ses_typed', { role: 'user', content: [{ type: 'text', text: 'stale' }] }],
+    const pending = new Map<string, CompactionRecovery>([
+      ['ses_compacted', { kind: 'input', message: { role: 'user', content: [{ type: 'text', text: 'o?' }] } }],
+      ['ses_typed', { kind: 'input', message: { role: 'user', content: [{ type: 'text', text: 'stale' }] } }],
+      ['ses_settled', { kind: 'settled' }],
     ]);
 
     const taken: string[] = [];
@@ -348,6 +349,13 @@ describe('createLanguageModel', () => {
 
     await expect(model.doStream(checkpoint('ses_compacted'))).rejects.toThrow('new user input');
 
+    // A manual compaction that interrupted a parked turn ends OpenCode's follow-up checkpoint step locally, once.
+    const settled = await collect((await model.doStream(checkpoint('ses_settled'))).stream);
+
+    expect(settled.map((part) => part.type)).toEqual(['stream-start', 'text-start', 'text-delta', 'text-end', 'finish']);
+    expect(text(settled)).toContain('Compacted the conversation');
+    await expect(model.doStream(checkpoint('ses_settled'))).rejects.toThrow('new user input');
+
     // New input of its own wins, and the input left over is dropped.
     expect(text(await collect((await model.doStream(call('typed', { [SESSION_HEADER]: 'ses_typed' }))).stream))).toContain(
       'echo: typed',
@@ -355,7 +363,63 @@ describe('createLanguageModel', () => {
 
     expect(pending.size).toBe(0);
     // Only a call that brings nothing but the checkpoint may wait for the compaction's input.
-    expect(taken).toEqual(['ses_compacted waits', 'ses_compacted waits', 'ses_typed takes']);
+    expect(taken).toEqual([
+      'ses_compacted waits',
+      'ses_compacted waits',
+      'ses_settled waits',
+      'ses_settled waits',
+      'ses_typed takes',
+    ]);
+  });
+
+  it('resumes a parked turn with recovered tool results when compaction folds them into a checkpoint', async () => {
+    const recovered = new Map<string, CompactionRecovery>();
+
+    const model = createLanguageModel(
+      'gemini-4-neon',
+      modelContext(startRuntime({ bridge: true }), {
+        tools: true,
+        requestPermission: allowAll,
+        takePendingInput: (sessionID) => {
+          const entry = recovered.get(sessionID);
+
+          recovered.delete(sessionID);
+
+          return Promise.resolve(entry);
+        },
+      }),
+    );
+
+    const parked = await collect(
+      (
+        await model.doStream({
+          ...call('use-opencode:skill', { [SESSION_HEADER]: 'ses_parked_compact' }),
+          tools: [{ type: 'function', name: 'skill', description: 'Load a skill', inputSchema: {} }],
+        })
+      ).stream,
+    );
+
+    const toolCall = parked.find((part) => part.type === 'tool-call');
+    const toolCallId = toolCall?.type === 'tool-call' ? toolCall.toolCallId : '';
+
+    expect(toolCallId).toMatch(/^opencode-/);
+
+    recovered.set('ses_parked_compact', {
+      kind: 'tool-results',
+      results: [{ toolCallId, result: { content: [{ type: 'text', text: 'recovered skill output' }] } }],
+    });
+
+    const resumed = await collect(
+      (
+        await model.doStream(
+          call('<conversation-checkpoint>Antigravity keeps the context.</conversation-checkpoint>', {
+            [SESSION_HEADER]: 'ses_parked_compact',
+          }),
+        )
+      ).stream,
+    );
+
+    expect(text(resumed)).toContain('tool result: recovered skill output');
   });
 
   it('refuses a prompt that starts with a background command of agy, and lets skills through', async () => {

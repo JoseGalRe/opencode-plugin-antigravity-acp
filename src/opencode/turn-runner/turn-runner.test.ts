@@ -675,7 +675,34 @@ describe('createTurnRunner', () => {
 
     await expect(waiting).rejects.toThrow('stopped');
     await expect(turns.close('ses_2', AbortSignal.abort(new Error('already')))).rejects.toThrow('already');
-    await turns.close('ses_none');
+    expect(await turns.close('ses_none')).toBe(false);
+    expect(await turns.close('ses_2')).toBe(true);
+    expect(await turns.close('ses_2')).toBe(false);
+  });
+
+  it('reports pending and cut-kept bridged tool calls for a session', async () => {
+    const turns = runner();
+    const turn = fakeTurn();
+    const stream = await turns.start('ses_1', turn.run);
+    const skill = fakeCall('skill');
+
+    expect(turns.hasPending('ses_1', 'opencode-none')).toBe(false);
+
+    turns.call('ses_1', skill.call);
+
+    const id = toolCallId(await readAll(stream));
+
+    expect(turns.hasPending('ses_1', id)).toBe(true);
+    expect(turns.hasPending('ses_1', 'opencode-other')).toBe(false);
+    expect(turns.hasPending('ses_other', id)).toBe(false);
+
+    // When agy cuts the call at its 3-minute limit, the ended turn stays kept until the late result arrives.
+    skill.cancel();
+
+    expect(turns.hasPending('ses_1', id)).toBe(true);
+
+    expect(await turns.close('ses_1')).toBe(true);
+    expect(turns.hasPending('ses_1', id)).toBe(false);
   });
 
   it('cancels a parked turn after its time limit', async () => {

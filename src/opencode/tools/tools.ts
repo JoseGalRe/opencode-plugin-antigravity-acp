@@ -8,6 +8,8 @@ import type {
   OfferedTool,
   RegisteredTool,
   RegistryTool,
+  StoredToolContent,
+  StoredToolError,
   ToolMatcher,
   ToolResultContent,
   ToolResultOutput,
@@ -264,6 +266,28 @@ export function toolResultsOf(prompt: readonly PromptMessage[]): BridgeToolResul
   }
 
   return results;
+}
+
+/**
+ * Maps an OpenCode tool result from `session.tool.success`, `session.tool.failed`, or a stored assistant tool part to
+ * an MCP `CallToolResult`: text parts stay text, file parts carry their URI, and a failure sets `isError` with its
+ * message ahead of any partial content.
+ *
+ * @param content The tool's content items, when recorded.
+ * @param error The structured failure, when the tool failed.
+ *
+ * @returns The MCP result for a waiting bridged call.
+ */
+export function storedToolResult(content: readonly StoredToolContent[] | undefined, error?: StoredToolError): CallToolResult {
+  const items: McpContent[] = (content ?? []).map((item) =>
+    item.type === 'text' ? { type: 'text', text: item.text } : { type: 'text', text: item.uri },
+  );
+
+  if (error) {
+    return { content: [{ type: 'text', text: error.message || error.type }, ...items], isError: true };
+  }
+
+  return { content: items };
 }
 
 /**

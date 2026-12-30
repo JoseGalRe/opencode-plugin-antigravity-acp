@@ -8,6 +8,7 @@ import {
   heldFilesOf,
   parseSessionMapping,
   pendingInputOf,
+  pendingToolResultsOf,
   rememberSession,
 } from './sessions.ts';
 import { MAX_SAVED_SESSIONS } from './sessions.types.ts';
@@ -216,5 +217,82 @@ describe('pendingInputOf', () => {
     expect(pendingInputOf([{ type: 'user', text: 'hi' }, { type: 'assistant' }, { type: 'idle' }])).toBeUndefined();
     expect(pendingInputOf([{ type: 'user', text: '' }])).toBeUndefined();
     expect(pendingInputOf([])).toBeUndefined();
+  });
+});
+
+describe('pendingToolResultsOf', () => {
+  it('recovers settled bridged tool results from the last assistant message and skips everything else', () => {
+    const awaited = new Set(['opencode-ok', 'opencode-err', 'opencode-running', 'agy-own']);
+
+    const messages = [
+      {
+        type: 'assistant',
+        content: [
+          {
+            type: 'tool' as const,
+            id: 'opencode-ok',
+            executed: false,
+            state: { status: 'completed' as const, content: [{ type: 'text' as const, text: 'old' }] },
+          },
+        ],
+      },
+      {
+        type: 'assistant',
+        content: [
+          { type: 'reasoning' as const },
+          { type: 'text' as const },
+          {
+            type: 'tool' as const,
+            id: 'agy-own',
+            executed: true,
+            state: { status: 'completed' as const, content: [{ type: 'text' as const, text: 'skip' }] },
+          },
+          {
+            type: 'tool' as const,
+            id: 'opencode-other',
+            executed: false,
+            state: { status: 'completed' as const, content: [{ type: 'text' as const, text: 'skip' }] },
+          },
+          {
+            type: 'tool' as const,
+            id: 'opencode-running',
+            executed: false,
+            state: { status: 'running' as const },
+          },
+          {
+            type: 'tool' as const,
+            id: 'opencode-ok',
+            executed: false,
+            state: { status: 'completed' as const, content: [{ type: 'text' as const, text: '42' }] },
+          },
+          {
+            type: 'tool' as const,
+            id: 'opencode-err',
+            executed: false,
+            state: {
+              status: 'error' as const,
+              error: { type: 'tool.execution', message: 'failed' },
+              content: [{ type: 'text' as const, text: 'trace' }],
+            },
+          },
+        ],
+      },
+    ];
+
+    expect(pendingToolResultsOf(messages, (id) => awaited.has(id))).toEqual([
+      { toolCallId: 'opencode-ok', result: { content: [{ type: 'text', text: '42' }] } },
+      {
+        toolCallId: 'opencode-err',
+        result: {
+          content: [
+            { type: 'text', text: 'failed' },
+            { type: 'text', text: 'trace' },
+          ],
+          isError: true,
+        },
+      },
+    ]);
+
+    expect(pendingToolResultsOf([{ type: 'user', text: 'hi' }], () => true)).toEqual([]);
   });
 });
