@@ -10,6 +10,16 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Protocol, sessions and models
 
+- Checked 2026-12-30 on Linux with `agy acp` 1.6.6. `pnpm smoke` and a separate `initialize` check confirmed
+  ACP v1, `fork`, `systemPrompt.append`, `autoReview` and `turnUsage`. The server advertised neither session
+  `title` nor account `quota`. With the plugin's bundled stdio bridge, `session/new` triggered `tools/list`,
+  `session/resume` returned `model`, `thought_level` and `mode`, and `session/close` succeeded. This check
+  sent no prompt and ran no tool.
+- In that check, `readCatalog` found six Gemini models on this account. Neon, Helium and Hydrogen offered
+  `low`, `medium`, `high`, `xhigh`; Carbon stopped at `high`. Neither Orchestrator offered a level.
+  `parseAgyUsage` read two groups and all four buckets from `agy usage --json`, each with `remaining_fraction`.
+  The `model.quota_bucket` field [introduced for status line and terminal title scripts](https://github.com/google-antigravity/antigravity-cli/blob/2ed63548a25f7dccbb18892f7d706f0979e116de/CHANGELOG.md#L67)
+  was absent from both `session/new` and `agy usage --json`.
 - Checked 2026-12-17 with `agy acp` 1.6.0 and `@agentclientprotocol/sdk` 2.15.0. `session/new` and
   `session/resume` (resuming the open session after switching to Carbon) both returned 19 entries in
   `models.availableModels`. The stable ACP v1 types omit `models`; the SDK preserved it. The `model` selector
@@ -66,6 +76,10 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Turns, usage and compaction
 
+- Checked 2026-12-30 with `agy acp` 1.6.6 after [1.6.5 changed how ACP handles failed response steps](https://github.com/google-antigravity/antigravity-cli/blob/2ed63548a25f7dccbb18892f7d706f0979e116de/CHANGELOG.md#L115).
+  `session/load` replayed all five historical standalone warnings checked, including one quota warning, as
+  individual `agent_message_chunk` updates with `\n⚠ …\n`. None was the exact 404 below. This verifies replay
+  only; the live 404 diagnostic that triggers `autoRetry` remains unverified on 1.6.6.
 - Checked 2026-12-29 with `agy acp` 1.6.5 (`gemini-helium` `low`/`medium`, `gemini-4-neon` `medium`/`xhigh`): when a
   `run_command` backgrounds after `WaitMsBeforeAsync` and the model streams an interim message before waiting for it to
   finish, `agy` emits `usage_update` (carrying `_meta.antigravity.turnUsage`) once right after every completed internal
@@ -128,6 +142,17 @@ costs about 20k tokens of `gemini-4-neon` per turn.
   an empty one forks the whole conversation. A fork's later steps keep counting from the cut. `initialize` announces
   none of it. Unchanged in 1.5.29 (2026-12-11): same `messageId`s, same cut, same `-32602`, and the same `initialize`
   and `agy usage --json` shapes.
+
+### Question routing (1.6.6, 2026-12-30)
+
+- With `agy acp` (`gemini-4-neon`, `low`, form elicitation enabled), asked one native
+  subagent to use `ask_question`. The parent reported `invoke_subagent` in progress and completed, then returned
+  `UNAVAILABLE` and `end_turn`. Replay confirmed `TypeName: "self"`. The client received no permission request
+  or form, so this run did not establish which session ID a native child's form would carry.
+- In a separate local simulation on the same date, an ACP server sent `session/request_permission` followed by
+  `elicitation/create` for the same `ask_question` call. On approval the plugin emitted one OpenCode `question`
+  and returned the selected value on resume. Denial produced no question. With an unknown session ID the plugin
+  cancelled the permission request and refused the form without asking another session.
 
 ### Questions (1.5.29, 2026-12-11)
 

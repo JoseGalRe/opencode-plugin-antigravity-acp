@@ -53,7 +53,8 @@ server close after 10 minutes. Deleting the session closes them immediately. The
 ## Requirements
 
 - **[Antigravity CLI](https://antigravity.google/docs/install?tab=cli) 1.5.0+** with `agy acp`. We recommend
-  **1.6.0+** for forks after configuration changes. See the
+  **1.6.6+** for fixes to questions, compaction and quota reporting. Use at least 1.6.0 for forks after
+  configuration changes. See the
   [Antigravity CLI changelog](https://raw.githubusercontent.com/google-antigravity/antigravity-cli/refs/heads/main/CHANGELOG.md).
 - **OpenCode 2.4+**.
 - **Node.js 26.13.1+** on OpenCode's `PATH` to share [OpenCode tools](#opencodes-tools-in-antigravity) with `agy`.
@@ -142,6 +143,9 @@ Set `"allowSubagents": true` in `options` to let an OpenCode agent delegate a ta
 Each child session gets its own ACP conversation and **spends your Antigravity quota**. `agy` decides which
 tools to call. OpenCode's `subagent` tool stays private to OpenCode.
 
+`agy` can also launch its own subagents independently of `allowSubagents`. Since 1.6.4, the default nesting
+limit for these native subagents in local sessions is five levels.
+
 Keep scheduled and automated runs off `antigravity` models. The plugin drops messages OpenCode marks as
 automations, including in child sessions and after automatic compaction. Unmarked runs can look like your own input.
 
@@ -191,8 +195,9 @@ The plugin uses your first message for the title and keeps titles local.
 
 ### Models and thinking levels
 
-The provider lists Gemini models by default. With `agy` 1.6.0, Carbon goes up to `high`, Neon and Hydrogen
-to `xhigh`, and Orchestrator has no level selector. Older servers may offer session-wide levels.
+The provider lists Gemini models by default. In our `agy` 1.6.6 check, Carbon offered up to `high`, Neon,
+Helium and Hydrogen offered up to `xhigh`, and the Orchestrator models had no level selector.
+Availability depends on your account. Older servers may offer session-wide levels.
 The plugin checks your selection against the live model and keeps its current level if a saved choice is unavailable.
 
 ### Attachments
@@ -237,6 +242,9 @@ for anything else. OpenCode asks you if no rule matches.
 
 The plugin answers for the current call only. It cancels requests that offer only permanent decisions.
 Permissions already saved in `agy` can take effect before it asks OpenCode.
+Since 1.6.6, `agy` also recognizes local workspaces opened through symlinks or Windows junctions. In
+`accept-edits` and `auto` modes it can approve writes inside those workspaces without prompting OpenCode.
+Protected paths, explicit ask rules, `force_ask` hooks and `strict` mode still apply.
 
 ### Sharing and excluding tools
 
