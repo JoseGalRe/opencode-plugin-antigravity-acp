@@ -32,7 +32,7 @@ const UNREACHABLE: CallToolResult = {
 
 /**
  * Runs the bridge's MCP server: hand-written MCP over newline-delimited JSON-RPC on `io`, whose `tools/list` and
- * `tools/call` are answered by the plugin over its Unix socket. It never runs a tool itself. Without a reachable
+ * `tools/call` are answered by the plugin over local IPC. It never runs a tool itself. Without a reachable
  * plugin it lists no tools and fails every call.
  *
  * @param io The JSON-RPC streams and the environment.

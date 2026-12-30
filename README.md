@@ -26,7 +26,7 @@ connects to Google.** It keeps the conversation and decides which tools to call.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
-    <img src="docs/assets/architecture-dark.svg" width="100%" alt="OpenCode and the plugin communicate locally with agy acp over stdio and a Unix socket. Only agy connects to Google Antigravity." />
+    <img src="docs/assets/architecture-dark.svg" width="100%" alt="OpenCode and the plugin communicate locally with agy acp over stdio and a Unix socket or Windows named pipe. Only agy connects to Google Antigravity." />
   </picture>
 </p>
 
@@ -35,7 +35,7 @@ connects to Google.** It keeps the conversation and decides which tools to call.
 2. For each turn, the plugin opens or resumes the conversation, applies the model and thinking level, and
    sends your new input. OpenCode's system prompt, earlier turns and compaction summaries stay in OpenCode.
 3. `agy` streams reasoning, text and tool calls. The plugin forwards permission requests to OpenCode and
-   connects shared tools through a local Unix socket. The turn ends with a stop reason and token usage.
+   connects shared tools through a local Unix socket or Windows named pipe. The turn ends with a stop reason and token usage.
 
 <details>
 <summary>Model discovery and process lifetime</summary>

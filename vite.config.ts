@@ -22,7 +22,7 @@ const NETWORK_MODULES = [
 ];
 
 /**
- * `node:net` is allowed only where the tools bridge talks over its local Unix socket.
+ * `node:net` is allowed only for the tools bridge's Unix socket or Windows named pipe.
  */
 const SOCKET_MODULES = ['node:net', 'net'];
 

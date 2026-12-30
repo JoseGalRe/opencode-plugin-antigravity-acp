@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -434,7 +435,7 @@ describe('runMcpServer', () => {
 
   it('ignores malformed answers from the socket', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'bridge-bad-'));
-    const path = join(directory, 'bad.sock');
+    const path = process.platform === 'win32' ? `\\\\.\\pipe\\bridge-test-${randomUUID()}` : join(directory, 'bad.sock');
 
     const server = createServer((socket) => {
       socket.on('data', () => {

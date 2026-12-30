@@ -17,8 +17,8 @@ speaks JSON-RPC over its stdio.
 
 - The plugin never contacts Google or Antigravity itself; `agy` makes every request to them. The lint rule
   `eslint/no-restricted-imports` in `vite.config.ts` rejects network modules (`http`, `https`, `http2`, `dgram`,
-  `tls`, `undici`) everywhere, and `net` outside `src/mcp/bridge/` and `src/mcp/server/`, whose only socket is the
-  tools bridge's local Unix socket. Keep it as strict.
+  `tls`, `undici`) everywhere, and `net` outside `src/mcp/bridge/` and `src/mcp/server/`. Those modules use only
+  the tools bridge's local IPC endpoint: a Unix socket or a Windows named pipe (`\\.\pipe\`). Never open a TCP port.
 - `mcpServers` holds at most the tools bridge (`opencode`); every other ACP call passes `[]`.
 - `agy`'s credentials stay `agy`'s, and its backend (Cloud Code) is reached only through `agy`. Sign-in goes through
   ACP `authenticate`, `agy login` or `agy acp --login`.
@@ -89,7 +89,7 @@ holding the module, its `*.types.ts` and its `*.test.ts` (`src/opencode/turn/tur
   `compaction/`, `permission/`, `elicitation/` (`agy`'s forms as OpenCode's `question`), `usage/` (the `antigravity` quota RPC), `ids/`, `ai-sdk/`.
 - `src/agy/`: `runtime/` (one `agy acp` process and its sessions), `pool/` (one runtime per OpenCode server),
   `process/` (starts `agy acp`), `usage/` (`agy usage --json`).
-- `src/mcp/`: the tools bridge. `bridge/` is the plugin's Unix socket end and the wire contract; `server/` is the MCP
+- `src/mcp/`: the tools bridge. `bridge/` is the plugin's local IPC endpoint and the wire contract; `server/` is the MCP
   stdio server `agy` starts.
 - `src/acp/client/`: the ACP client on the official SDK (`@agentclientprotocol/sdk`).
 - `tests/fixtures/`: `fake-agy.ts`, an ACP server shaped like `agy` (its header lists the trigger prompts), and

@@ -19,9 +19,14 @@ entry has no `env`. `src/index.ts` passes the bundle's path to `createSetup`. Ar
 value, leave the server answering `initialize` with no tools and failing calls, with a line on stderr. An error on its
 stdout (`EPIPE` once `agy` is gone) stops it quietly.
 
-The token is random per runtime and the plugin drops a socket connection whose messages lack it. In argv it is visible
-to other local users through `/proc/<pid>/cmdline`; that is acceptable because the socket's directory is 0700, so only
-this user can connect, and it is never inherited by `agy`'s other children. The server never runs a tool.
+`--socket` names a local IPC endpoint. On Unix the socket lives in a private (0700) temporary directory, removed on
+disposal or process exit. On Windows Node expects a named pipe: the bridge generates a fresh `\\.\pipe\antigravity-acp-`
+name with a random suffix, and Windows removes the pipe when its last handle closes. Neither transport opens a TCP port.
+
+The token is random per runtime, independent of the endpoint name. The plugin drops connections on a missing or
+incorrect token. Protect process arguments: they contain the token, and the Windows pipe uses the OS default access
+controls. On Linux `/proc/<pid>/cmdline` may expose arguments to other users, but the private directory restricts
+access to the socket. `agy`'s other children do not inherit the token. The server never runs a tool.
 
 ## A call, step by step
 

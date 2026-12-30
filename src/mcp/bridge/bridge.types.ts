@@ -14,7 +14,7 @@ export const BRIDGE_SERVER_NAME = 'opencode';
 export const BRIDGE_FLAG: string = 'antigravity-acp-bridge';
 
 /**
- * The argument with the Unix socket of the plugin's end of the bridge (`--socket <path>`).
+ * The argument with the bridge's Unix socket path or Windows named pipe (`--socket <path>`).
  */
 export const SOCKET_ARG: string = 'socket';
 
@@ -290,14 +290,14 @@ export type ToolBridgeOptions = {
 };
 
 /**
- * The plugin's end of the bridge: a Unix socket server in a private temporary directory, one per runtime, that MCP
- * server processes connect to.
+ * The plugin's end of the bridge: one local IPC server per runtime, using a Unix socket in a private temporary
+ * directory or a Windows named pipe. Each MCP server process connects to it.
  */
 export type ToolBridge = {
   /**
    * Starts listening, once; later calls return the same path.
    *
-   * @returns The socket path.
+   * @returns The Unix socket path or Windows pipe name.
    *
    * @example
    * ```ts
@@ -347,9 +347,9 @@ export type ToolBridge = {
    */
   readonly offered: (sessionID: string) => ReadonlySet<string>;
   /**
-   * Closes the socket server and its connections and removes its directory. Safe to call more than once.
+   * Closes the server and its connections and removes any private directory. Safe to call more than once.
    *
-   * @returns Resolves once the directory is removed.
+   * @returns Resolves once the endpoint has been released.
    *
    * @example
    * ```ts
@@ -365,7 +365,7 @@ export type ToolBridge = {
 export type OpenCalls = Map<number, AbortController>;
 
 /**
- * The listening socket server, its private directory and the socket path.
+ * The listening server and the local endpoint shared with MCP server processes.
  */
 export type Listening = {
   /**
@@ -373,15 +373,16 @@ export type Listening = {
    */
   readonly server: Server;
   /**
-   * The private (0700) directory that holds the socket.
+   * The private (0700) directory that holds the socket, or `undefined` for a Windows pipe.
    */
-  readonly directory: string;
+  readonly directory: string | undefined;
   /**
-   * The socket path.
+   * The Unix socket path or Windows pipe name.
    */
   readonly path: string;
   /**
-   * Removes `directory` if the process exits without `dispose`; `dispose` unregisters it.
+   * Removes `directory` if the process exits without `dispose`; `dispose` unregisters it. Windows owns pipe
+   * cleanup, so this is `undefined` there.
    */
-  readonly cleanup: () => void;
+  readonly cleanup: (() => void) | undefined;
 };

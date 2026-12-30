@@ -122,7 +122,7 @@ export type PluginLink = {
  */
 export type PluginEndpoint = {
   /**
-   * The socket path.
+   * The Unix socket path or Windows pipe name.
    */
   readonly socket: string;
   /**

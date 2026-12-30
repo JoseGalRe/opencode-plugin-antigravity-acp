@@ -1,6 +1,6 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { createConnection } from 'node:net';
-import { tmpdir } from 'node:os';
+import { createConnection, Server } from 'node:net';
+import os, { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -32,6 +32,7 @@ afterEach(async () => {
   }
 
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 function bridgeWith(onCall: (call: IncomingCall) => void = () => {}, log: (message: string) => void = () => {}): ToolBridge {
@@ -61,7 +62,7 @@ async function connect(path: string): Promise<{ socket: Socket; lines: AsyncIter
 }
 
 describe('createToolBridge', () => {
-  it('listens in a private directory and names the MCP server for a session in its arguments, with a random token', async () => {
+  it('names the MCP server for a session in its arguments, with a random token', async () => {
     const bridge = bridgeWith();
 
     expect(() => bridge.server('ses_1')).toThrow('has not started');
@@ -69,7 +70,6 @@ describe('createToolBridge', () => {
     const path = await bridge.start();
 
     expect(await bridge.start()).toBe(path);
-    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
 
     expect(bridge.server('ses_1')).toEqual({
       name: 'opencode',
@@ -96,9 +96,60 @@ describe('createToolBridge', () => {
     await bridge.dispose();
     await bridge.dispose();
 
-    expect(existsSync(dirname(path))).toBe(false);
-
     await expect(bridge.start()).rejects.toThrow('disposed');
+  });
+
+  it.skipIf(process.platform === 'win32')('limits the Unix socket to its owner and removes the directory', async () => {
+    const bridge = bridgeWith();
+    const path = await bridge.start();
+
+    expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+
+    await bridge.dispose();
+
+    expect(existsSync(dirname(path))).toBe(false);
+  });
+
+  it('uses a fresh local named pipe on Windows, even without a temporary directory', async () => {
+    // On Unix, Node treats the pipe name as a relative socket path. Close it before the test returns.
+    vi.spyOn(os, 'platform').mockReturnValue('win32');
+    vi.stubEnv('TMPDIR', '/nonexistent/antigravity-test');
+
+    const before = process.listeners('exit');
+    const bridge = bridgeWith();
+    const other = bridgeWith();
+    const path = await bridge.start();
+
+    expect(path).toMatch(/^\\\\\.\\pipe\\antigravity-acp-[0-9a-f]{32}$/);
+    expect(bridge.server('ses_1').args).toContain(path);
+    expect(await other.start()).not.toBe(path);
+    expect(process.listeners('exit')).toEqual(before);
+
+    bridge.setTools('ses_1', [SKILL]);
+
+    const { socket, lines } = await connect(path);
+
+    socket.write(`${JSON.stringify({ type: 'list', id: 1, session: 'ses_1', token: tokenOf(bridge) })}\n`);
+
+    expect(JSON.parse(String((await lines.next()).value))).toEqual({ type: 'result', id: 1, result: { tools: [SKILL] } });
+
+    await bridge.dispose();
+
+    await other.dispose();
+  });
+
+  it('retries a failed Windows pipe without registering directory cleanup', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('win32');
+    vi.spyOn(Server.prototype, 'listen').mockImplementationOnce(function (this: Server) {
+      this.emit('error', new Error('pipe unavailable'));
+
+      return this;
+    });
+
+    const bridge = bridgeWith();
+
+    await expect(bridge.start()).rejects.toThrow('pipe unavailable');
+    await expect(bridge.start()).resolves.toMatch(/^\\\\\.\\pipe\\/);
   });
 
   it('records the tools a session offers, also an empty list', () => {
@@ -123,7 +174,7 @@ describe('createToolBridge', () => {
     await expect(bridge.start()).rejects.toThrow('disposed');
   });
 
-  it('retries a start that failed, and disposes after one', async () => {
+  it.skipIf(process.platform === 'win32')('retries a start that failed, and disposes after one', async () => {
     const missing = join(mkdtempSync(join(tmpdir(), 'bridge-tmp-')), 'gone');
 
     cleanups.push(() => rmSync(dirname(missing), { recursive: true, force: true }));
@@ -149,7 +200,7 @@ describe('createToolBridge', () => {
     await expect(starting).rejects.toThrow('ENOENT');
   });
 
-  it('leaves no directory behind when it cannot listen', async () => {
+  it.skipIf(process.platform === 'win32')('leaves no directory behind when it cannot listen', async () => {
     // A socket path longer than Unix sockets allow: the directory is made, listening fails.
     const long = mkdtempSync(join(tmpdir(), `bridge-${'x'.repeat(120)}-`));
 
@@ -161,7 +212,7 @@ describe('createToolBridge', () => {
     expect(readdirSync(long)).toEqual([]);
   });
 
-  it('removes its directory if the process exits without dispose', async () => {
+  it.skipIf(process.platform === 'win32')('removes its directory if the process exits without dispose', async () => {
     const before = new Set(process.listeners('exit'));
     const bridge = bridgeWith();
     const path = await bridge.start();

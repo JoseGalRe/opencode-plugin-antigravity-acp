@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import os from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 
@@ -159,15 +159,15 @@ export function createToolBridge(options: ToolBridgeOptions): ToolBridge {
   }
 
   async function listen(): Promise<Listening> {
-    // `mkdtemp` creates the directory with mode 0700: only this user reaches the socket.
-    const directory = await mkdtemp(join(tmpdir(), 'antigravity-acp-'));
-
-    const path = join(directory, 'bridge.sock');
+    // Windows removes the pipe on close. Unix needs a private (0700) directory and explicit cleanup.
+    const directory = os.platform() === 'win32' ? undefined : await mkdtemp(join(os.tmpdir(), 'antigravity-acp-'));
+    const path = directory ? join(directory, 'bridge.sock') : `\\\\.\\pipe\\antigravity-acp-${randomBytes(16).toString('hex')}`;
     const server = createServer(connection);
+    const cleanup = directory ? () => rmSync(directory, { recursive: true, force: true }) : undefined;
 
-    const cleanup = () => rmSync(directory, { recursive: true, force: true });
-
-    process.once('exit', cleanup);
+    if (cleanup) {
+      process.once('exit', cleanup);
+    }
 
     try {
       await new Promise<void>((resolve, reject) => {
@@ -179,8 +179,10 @@ export function createToolBridge(options: ToolBridgeOptions): ToolBridge {
         });
       });
     } catch (error: unknown) {
-      process.off('exit', cleanup);
-      cleanup();
+      if (cleanup) {
+        process.off('exit', cleanup);
+        cleanup();
+      }
 
       throw error;
     }
@@ -255,9 +257,10 @@ export function createToolBridge(options: ToolBridgeOptions): ToolBridge {
         listening.server.close(() => resolve());
       });
 
-      process.off('exit', listening.cleanup);
-
-      await rm(listening.directory, { recursive: true, force: true });
+      if (listening.directory && listening.cleanup) {
+        process.off('exit', listening.cleanup);
+        await rm(listening.directory, { recursive: true, force: true });
+      }
     },
   };
 }
