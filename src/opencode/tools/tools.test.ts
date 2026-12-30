@@ -602,6 +602,22 @@ describe('toCallToolResult', () => {
 });
 
 describe('storedToolResult', () => {
+  it('recovers embedded images as MCP images and never inserts file bytes into text', () => {
+    expect(
+      storedToolResult([
+        { type: 'file', uri: 'data:image/png;base64,AAAA', mime: 'image/png' },
+        { type: 'file', uri: 'data:application/pdf;base64,BBBB', mime: 'application/pdf', name: 'a.pdf' },
+        { type: 'file', uri: 'data:text/plain,hello', mime: 'text/plain' },
+      ]),
+    ).toEqual({
+      content: [
+        { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        { type: 'text', text: '[file a.pdf]' },
+        { type: 'text', text: '[file text/plain]' },
+      ],
+    });
+  });
+
   it('maps stored text, file and error results into MCP tool results', () => {
     expect(
       storedToolResult([

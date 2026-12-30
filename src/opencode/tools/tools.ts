@@ -270,8 +270,8 @@ export function toolResultsOf(prompt: readonly PromptMessage[]): BridgeToolResul
 
 /**
  * Maps an OpenCode tool result from `session.tool.success`, `session.tool.failed`, or a stored assistant tool part to
- * an MCP `CallToolResult`: text parts stay text, file parts carry their URI, and a failure sets `isError` with its
- * message ahead of any partial content.
+ * an MCP `CallToolResult`. Embedded images use MCP image content, other embedded files get a label, and external
+ * references keep their URI. A failure sets `isError` with its message ahead of any partial content.
  *
  * @param content The tool's content items, when recorded.
  * @param error The structured failure, when the tool failed.
@@ -279,15 +279,31 @@ export function toolResultsOf(prompt: readonly PromptMessage[]): BridgeToolResul
  * @returns The MCP result for a waiting bridged call.
  */
 export function storedToolResult(content: readonly StoredToolContent[] | undefined, error?: StoredToolError): CallToolResult {
-  const items: McpContent[] = (content ?? []).map((item) =>
-    item.type === 'text' ? { type: 'text', text: item.text } : { type: 'text', text: item.uri },
-  );
+  const items = (content ?? []).map(storedContent);
 
   if (error) {
     return { content: [{ type: 'text', text: error.message || error.type }, ...items], isError: true };
   }
 
   return { content: items };
+}
+
+function storedContent(item: StoredToolContent): McpContent {
+  if (item.type === 'text') {
+    return toMcpContent(item);
+  }
+
+  if (!/^data:/i.test(item.uri)) {
+    return { type: 'text', text: item.uri };
+  }
+
+  const data = /^data:[^,]*;base64,(.+)$/i.exec(item.uri)?.[1];
+
+  if (data && item.mime.startsWith('image/')) {
+    return toMcpContent({ type: 'image-data', data, mediaType: item.mime });
+  }
+
+  return { type: 'text', text: `[file ${item.name ?? item.mime}]` };
 }
 
 /**
