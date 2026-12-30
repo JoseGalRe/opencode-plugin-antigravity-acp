@@ -60,7 +60,11 @@ access to the socket. `agy`'s other children do not inherit the token. The serve
    parked. OpenCode's mid-session harness notices (`role: "system"` updates such as an edited `AGENTS.md` and
    subdirectory `metadata.instruction.paths` notices) are dropped in the `context` hook, and `<system-update>` blocks
    are also skipped by `toAcpPrompt`, so they neither reach `agy` nor look like new user input that would cancel the
-   parked turn.
+   parked turn. OpenCode 2.7.0 presents `experimental.step` messages as `user` without a required metadata tag.
+   For new user-role messages with IDs the inbox hasn't delivered, the plugin checks `session.context()` and
+   drops `synthetic` entries written directly to history. It keeps delivered IDs until the execution ends so
+   retries and foreground compaction can distinguish inbox text from step context. If delivery went unobserved
+   (for example, during plugin reload), synthetic text is omitted. Stored `user` and `skill` entries remain.
 
 ## What `agy` is told about the tools (the mixed mode, decided 2026-12-05)
 

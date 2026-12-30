@@ -251,6 +251,9 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
   const stepToolResults = new Map<string, Map<string, BridgeToolResult>>();
   const pendingInputs = new Map<string, PendingInput>();
 
+  // Step hooks write directly to history. Keep delivery IDs through retries and compaction, without retaining payloads.
+  const deliveredIDs = new Map<string, Set<string>>();
+
   // Model calls waiting for an automatic compaction's input to be recorded, by OpenCode session.
   const inputWaiters = new Map<string, Set<() => void>>();
 
@@ -436,12 +439,39 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     input.language = languageModel(input.model.id);
   }
 
+  function isDirectSynthetic(sessionID: string, message: SessionMessages[number]): boolean {
+    return message.type === 'synthetic' && !deliveredIDs.get(sessionID)?.has(message.id);
+  }
+
   async function contextCallback(event: SessionHooks['context']): Promise<void> {
     // The initial skill list can outlive a permission change. Updates arrive as unstructured system messages.
     const hasUpdates = event.messages.some((message) => message.role === 'system');
 
     // Automation prompts and harness notices must not start a turn or cancel one parked on a tool.
     event.messages = event.messages.filter(isConversationMessage);
+
+    // OpenCode presents experimental.step text as user input with no required metadata. Only the part after
+    // the last assistant can reach agy. Skip the history read when the inbox accounts for all of that input.
+    const delivered = deliveredIDs.get(event.sessionID);
+    const last = event.messages.findLastIndex((message) => message.role === 'assistant');
+
+    const needsHistory = event.messages.some(
+      (message, index) => index > last && message.role === 'user' && message.id !== undefined && !delivered?.has(message.id),
+    );
+
+    if (needsHistory) {
+      const history = await context.session.context({ sessionID: event.sessionID });
+
+      const excluded = new Set<string>();
+
+      for (const message of history) {
+        if (isDirectSynthetic(event.sessionID, message)) {
+          excluded.add(message.id);
+        }
+      }
+
+      event.messages = event.messages.filter((message) => message.id === undefined || !excluded.has(message.id));
+    }
 
     // agy reads tools/list only when opening the session's MCP server.
     const skill = event.tools['skill'];
@@ -603,7 +633,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
       if (reason === 'auto' && pending) {
         try {
           const messages = await context.session.context({ sessionID: event.sessionID });
-          const message = pendingInputOf(messages);
+          const message = pendingInputOf(messages.filter((item) => !isDirectSynthetic(event.sessionID, item)));
 
           if (message) {
             pending.recovery = { kind: 'input', message };
@@ -677,6 +707,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     pendingForks.delete(sessionID);
     queuedInputs.delete(sessionID);
     deliveredInputs.delete(sessionID);
+    deliveredIDs.delete(sessionID);
     stepToolResults.delete(sessionID);
     pendingInputs.delete(sessionID);
     provisionalTitles.delete(sessionID);
@@ -738,7 +769,16 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
             queuedInputs.delete(sessionID);
           }
 
-          if (message && event.type === 'session.inbox.delivered') {
+          if (event.type === 'session.inbox.cancelled') {
+            continue;
+          }
+
+          const ids = deliveredIDs.get(sessionID) ?? new Set<string>();
+
+          ids.add(event.data.inboxID);
+          deliveredIDs.set(sessionID, ids);
+
+          if (message) {
             const delivered = deliveredInputs.get(sessionID) ?? [];
 
             delivered.push(message);
@@ -813,6 +853,7 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
           }
         } else {
           deliveredInputs.delete(sessionID);
+          deliveredIDs.delete(sessionID);
           stepToolResults.delete(sessionID);
           pendingInputs.delete(sessionID);
           runtime.turns.interrupt(sessionID);

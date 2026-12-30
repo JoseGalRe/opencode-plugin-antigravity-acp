@@ -147,7 +147,8 @@ tools to call. OpenCode's `subagent` tool stays private to OpenCode.
 limit for these native subagents in local sessions is five levels.
 
 Keep scheduled and automated runs off `antigravity` models. The plugin drops messages OpenCode marks as
-automations, including in child sessions and after automatic compaction. Unmarked runs can look like your own input.
+automations, including in child sessions and after automatic compaction. It also skips context that other plugins
+add through OpenCode's `experimental.step` hook. Unmarked runs delivered through the inbox can look like your own input.
 
 ### Recovering from a 404
 

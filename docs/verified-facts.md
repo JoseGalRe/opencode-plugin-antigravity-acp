@@ -10,6 +10,10 @@ costs about 20k tokens of `gemini-4-neon` per turn.
 
 ### Protocol, sessions and models
 
+- Checked 2026-12-30 with `agy acp` 1.6.6 and `@agentclientprotocol/sdk` 2.16.1: `pnpm smoke` returned ACP v1
+  and the Gemini catalog. The SDK now supports `session/options` to preview configuration without opening a
+  session. The raw `initialize` response lacked `agentCapabilities.sessionCapabilities.options`, so discovery
+  still needs `session/new`.
 - Checked 2026-12-30 on Linux with `agy acp` 1.6.6. `pnpm smoke` and a separate `initialize` check confirmed
   ACP v1, `fork`, `systemPrompt.append`, `autoReview` and `turnUsage`. The server advertised neither session
   `title` nor account `quota`. With the plugin's bundled stdio bridge, `session/new` triggered `tools/list`,
@@ -305,6 +309,13 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 
 ### Session hooks
 
+- Checked 2026-12-30 with OpenCode 2.7.0 `run --standalone`, `fake-agy` and a separate plugin adding three
+  messages in a global `experimental.step` hook. In `context`, all three and the typed prompt had `role: "user"`.
+  `session.context()` returned the same IDs, with types `synthetic` for the three additions and `user` for
+  the prompt. Plugin 0.20.0 sent the unmarked and custom-source additions to ACP and filtered the automation.
+  With the ID check, only the typed prompt reached ACP. In a second run the hook added the same three messages
+  again while a bridged `skill` call was parked. The turn resumed with the skill's result. OpenCode
+  [records step context before inbox delivery and again after compaction](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/core/src/session/runner/llm.ts#L232-L348).
 - The `title` and `compaction` hooks skip the model call when they set `result`; `model.request` still runs for them
   (with `kind` `title` or `compaction`), so it must not reject those kinds. `event.messages` in the `title` hook holds
   OpenCode's title prompt, not the conversation: read `ctx.session.context` for the user's first message.

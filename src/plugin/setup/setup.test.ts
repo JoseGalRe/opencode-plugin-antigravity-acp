@@ -826,7 +826,9 @@ describe('setup', () => {
       { type: 'user', text: 'work on the SDK' },
       { type: 'assistant' },
       { type: 'idle' },
+      { type: 'synthetic', id: 'msg_step', text: 'private step context' },
       { type: 'user', text: 'o?' },
+      { type: 'synthetic', id: 'msg_after', text: 'after compaction' },
     ]);
 
     harness.emitEvent({ type: 'session.compaction.started', data: { sessionID: 'ses_auto', reason: 'auto' } });
@@ -852,7 +854,10 @@ describe('setup', () => {
       headers: { [SESSION_HEADER]: 'ses_auto' },
     });
 
-    expect(textOf(turn ? await collect(turn.stream) : [])).toContain('echo: o?');
+    const answer = textOf(turn ? await collect(turn.stream) : []);
+
+    expect(answer).toContain('echo: o?');
+    expect(answer).not.toContain('after compaction');
 
     // Nothing waits when the last message is the assistant's, nor for a session OpenCode deleted.
     harness.setSessionMessages([{ type: 'user', text: 'o?' }, { type: 'assistant' }]);
@@ -2231,6 +2236,63 @@ describe('setup', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not read the session title from agy'), expect.any(Error));
+  });
+
+  it('excludes experimental.step messages by stored ID while keeping user input, skills and delivered quotes', async () => {
+    const harness = createHarness();
+
+    cleanups.push(await setup(harness.context));
+
+    const event = skillContext([]);
+
+    const { sessionID } = event;
+
+    const user = { id: 'msg_user', role: 'user', content: [{ type: 'text', text: 'same text' }] } as const;
+
+    const skill = { ...user, id: 'msg_skill' };
+
+    const quote = { ...user, id: 'msg_quote' };
+
+    const step = { ...user, id: 'msg_step' };
+
+    const tagged = { ...user, id: 'msg_tagged', metadata: { source: 'another plugin' } };
+
+    harness.setSessionMessages([
+      { type: 'synthetic', id: step.id },
+      { type: 'synthetic', id: tagged.id },
+      { type: 'synthetic', id: quote.id },
+      { type: 'user', id: user.id },
+      { type: 'skill', id: skill.id },
+    ]);
+
+    harness.emitEvent({ type: 'session.inbox.delivered', data: { sessionID, inboxID: quote.id } });
+    harness.emitEvent({
+      type: 'session.step.started',
+      data: { sessionID, model: { id: 'gemini-4-neon', providerID: 'antigravity' } },
+    });
+
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    event.messages = [step, tagged, quote, user, skill];
+    await harness.sessionHooks.context?.(event);
+
+    expect(event.messages).toEqual([quote, user, skill]);
+
+    event.messages = [{ role: 'assistant', content: [] }, step];
+    await harness.sessionHooks.context?.(event);
+
+    expect(event.messages).toEqual([{ role: 'assistant', content: [] }]);
+
+    harness.setSessionMessages(new Error('history unavailable'));
+    event.messages = [quote];
+    await harness.sessionHooks.context?.(event);
+
+    expect(event.messages).toEqual([quote]);
+
+    harness.emitEvent({ type: 'session.execution.interrupted', data: { sessionID, reason: 'user' } });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    await expect(harness.sessionHooks.context?.(event)).rejects.toThrow('history unavailable');
   });
 
   it('drops OpenCode system and instruction notices in the context hook before doStream', async () => {
