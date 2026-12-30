@@ -50,13 +50,13 @@ export type AntigravityOptions = {
   /**
    * The resolved guidance for a new ACP session with the bridge. `toolsPromptMode` selects the plugin's rules
    * (`default` → `true`), a string with the trimmed `toolsPromptText` after the rules (`append`) or instead of
-   * them (`override`), or neither guidance nor Code Mode catalog (`off` → `false`). Only when the mode is omitted
+   * them (`override`), or no guidance or catalogs (`off` → `false`). Only when the mode is omitted
    * does the legacy `toolsPrompt` apply: `true` by default, a replacement string, or `false` for off or blank text.
    */
   readonly toolsPrompt: boolean | string;
   /**
-   * The most characters of the Code Mode catalog in `execute`'s description, a positive whole number;
-   * `CATALOG_LIMIT` (4,096) by default. Over it, lines lose their descriptions, then whole groups go from the end.
+   * Character budget per catalog in the descriptions of `execute` and `skill`, a positive whole number;
+   * `CATALOG_LIMIT` (4,096) by default. Code Mode drops descriptions before groups; skill IDs are never split.
    */
   readonly catalogLimit: number;
   /**

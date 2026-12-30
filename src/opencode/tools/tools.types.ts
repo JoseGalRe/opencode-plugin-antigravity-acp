@@ -182,9 +182,8 @@ export const TOOLS_PROMPT: ToolsPromptText = {
 export const TOOLS_RULES: string = `${TOOLS_PROMPT.opening}\n${TOOLS_PROMPT.closing}`;
 
 /**
- * The default most characters of the Code Mode catalog in `execute`'s description (the `catalogLimit` option). Over
- * it, the catalog's lines lose their sentences, then whole lines go from the end, counted by a last line; the heading
- * and the `search` line always stay.
+ * Default character budget for each tool catalog (`catalogLimit`). The skill list stops at a whole ID. Code Mode
+ * drops sentences, then whole groups from the end, keeping the heading and `search` line.
  */
 export const CATALOG_LIMIT: number = 4_096;
 

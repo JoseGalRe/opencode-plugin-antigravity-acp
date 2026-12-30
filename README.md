@@ -133,7 +133,7 @@ The defaults work without configuration. To customize the plugin, use a single e
 | `excludeTools`    | `[]`        | Exclude tool names or Code Mode namespaces. `*` matches any sequence of characters.      |
 | `toolsPromptMode` | `"default"` | [Tool guidance](#custom-instructions): `"default"`, `"append"`, `"override"` or `"off"`. |
 | `toolsPromptText` | —           | Instructions for `"append"` or `"override"`.                                             |
-| `catalogLimit`    | `4096`      | Maximum characters in the Code Mode catalog.                                             |
+| `catalogLimit`    | `4096`      | Character budget for each catalog (Code Mode and skill IDs).                             |
 | `toolsPrompt`     | `true`      | Legacy boolean or replacement text. Ignored when `toolsPromptMode` is set.               |
 
 ### Delegating to subagents
@@ -174,8 +174,8 @@ To add guidance to the default tool instructions, put these fields in `options`:
 
 - `default` uses the plugin's note and ignores `toolsPromptText`.
 - `append` adds your text after the note. `override` replaces the note. Both require nonblank text and keep
-  `agy`'s own system instructions and the Code Mode catalog.
-- `off` omits the note and catalog. Use `"tools": false` to disable sharing too.
+  `agy`'s own system instructions and both catalogs.
+- `off` omits the note and both catalogs. Use `"tools": false` to disable sharing too.
 
 The note requires an active tools bridge and support for system prompt extensions in `agy`. Without an explicit
 mode, `toolsPrompt` accepts `true` (default), `false` or blank text (off), or a string (replacement).
@@ -265,6 +265,12 @@ with `ask_question`. See [Custom instructions](#custom-instructions) to change t
 When `execute` is available, its description lists tool groups and explains how to find more with
 `await search("<words>")`. The plugin refreshes the catalog on start and resume. To fit `catalogLimit`,
 it drops descriptions first, then whole groups.
+
+When `skill` is shared, its description lists registered skill IDs from OpenCode's session guidance, up to
+`catalogLimit`. Skills marked for manual invocation stay out of the list. The catalog contains no file paths,
+descriptions or skill contents. If guidance is missing or a system update may have made it stale on resume,
+the tool keeps its original description.
+Start a new session to refresh the list after changing skills or permissions.
 
 Another plugin can remove directly exposed tools with a provider-scoped `context` hook. This leaves tools
 inside `execute` unchanged:

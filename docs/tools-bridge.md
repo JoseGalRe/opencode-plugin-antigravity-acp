@@ -86,13 +86,19 @@ access to the socket. `agy`'s other children do not inherit the token. The serve
   function (OpenCode 2.4.5: its catalog is partial), the fixed line `TOOLS_PROMPT.search`, with or without the
   groups. Over `catalogLimit` (default `CATALOG_LIMIT`, 4,096 characters), lines lose their sentences from the end,
   then whole lines go from the end, counted by `- …and N more groups`; the heading and the `search` line always stay.
+- **Skill IDs**, added to `skill`'s description in the provider-scoped `context` hook before the ACP session opens.
+  `skillCatalog` intersects the location's `context.skill.list()` with IDs in the session's `core/skill-guidance`
+  metadata. The metadata stays local. Only registered IDs with descriptions and automatic invocation enabled are
+  listed. Missing metadata, ambiguous nested skill entries or a registry failure leaves the tool unchanged. On resume, any
+  system update also suppresses the list because the initial guidance may still include revoked IDs. The list uses
+  its own `catalogLimit` budget and stops before the first ID that would exceed it. OpenCode still checks each call.
 
 `readOptions` resolves [custom instructions](../README.md#custom-instructions) before the runtime pool chooses a
-process. The resolved `toolsPrompt` is `true` for both defaults, a string for the complete note (the rules followed
-by a blank line and custom text, or only custom text; the catalog stays), or `false` for neither. Content rule
-(terms of service): neither part asks `agy` to hand its work to OpenCode or carries anything of OpenCode's system
-prompt, instructions or conversation; MCP server `instructions` do not reach the model, so these are the only
-steering. Why mixed: the appended text is frozen at `session/new`, so a catalog there would miss tools that register
+process. The resolved `toolsPrompt` is `true` for the default rules and both catalogs, a string for the complete
+note (the rules followed by a blank line and custom text, or only custom text; both catalogs stay), or `false` to
+disable guidance and catalogs. The rules and catalogs keep the work with `agy` and leave OpenCode's system prompt,
+instructions and conversation local. MCP server `instructions` do not reach the model.
+The appended text is frozen at `session/new`, so a catalog there would miss tools that register
 late (22 at setup, 55 after 20 s); the rules never change, and both channels reach the model whole (see
 `docs/verified-facts.md`).
 

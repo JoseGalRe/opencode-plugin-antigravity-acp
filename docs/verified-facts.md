@@ -336,6 +336,14 @@ Checked with a dependency-free stdio MCP server whose one tool answers after a s
 
 ### Tools and Code Mode
 
+- OpenCode 2.7.0 (2026-12-29, `run --standalone` with `fake-agy`): `context.skill.list()` returned both a
+  skill denied by a `skill` permission rule and a skill with `disable-model-invocation: true`. The `context` hook's
+  `system` metadata (`experimental.instructions`, key `core/skill-guidance`) omitted both and listed a third,
+  allowed skill. Changing `event.tools.skill.description` reached the bridge's `tools/list`. The instructions
+  metadata is experimental and describes the initial guidance for the session. After denying the third skill and
+  resuming with `--session`, the metadata still listed its ID. A separate `role: "system"` message announced
+  the removal. A multiline skill description containing an indented `<skill>` and `<id>` appeared verbatim in
+  the guidance, indistinguishable from another entry when scanning for IDs alone.
 - `context.tool.list()` returns each tool as `{ id, name, description, options }`, with `options.namespace`
   (`opencode.session`) and `options.codemode` (`true` = only inside `execute`, `{ pinned: true }` = directly and inside
   `execute`). Plugins register late: 22 tools at setup, 55 after 20 s. `execute` itself is never in the list (2.4.3,

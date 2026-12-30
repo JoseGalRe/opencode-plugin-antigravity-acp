@@ -14,6 +14,8 @@ import type {
   ToolResultContent,
   ToolResultOutput,
 } from './tools.types.ts';
+import type { Plugin } from '@opencode/plugin';
+import type { SessionHooks } from '@opencode/plugin/promise/session';
 
 /**
  * What a denied call tells `agy` when OpenCode gives no reason.
@@ -165,6 +167,80 @@ export function withCodemodeCatalog(
   return bridged.map((tool) =>
     tool.name === 'execute' ? { ...tool, description: `${tool.description}\n\n${catalog}` } : tool,
   );
+}
+
+/**
+ * Lists registered IDs that OpenCode advertised to this session. The location registry includes denied skills,
+ * so the session's skill guidance is a local filter. Only IDs from the registry can reach the tool description.
+ *
+ * @param system The context hook's system parts. Only the structured `core/skill-guidance` entry is consulted.
+ * @param skills The location's skill registry. A failed lookup rejects so the hook can log it and keep the tool.
+ * @param limit Maximum length of the added catalog, including the heading, in characters.
+ *
+ * @returns The catalog, or `undefined` if no eligible ID fits or the session has no recognized skill guidance.
+ */
+export async function skillCatalog(
+  system: SessionHooks['context']['system'],
+  skills: Plugin.Context['skill'],
+  limit: number,
+): Promise<string | undefined> {
+  const advertised = new Set<string>();
+
+  for (const part of system) {
+    const sources = fieldOf(part.metadata?.['experimental'], 'instructions');
+
+    if (!Array.isArray(sources)) {
+      continue;
+    }
+
+    for (const source of sources) {
+      if (fieldOf(source, 'key') !== 'core/skill-guidance') {
+        continue;
+      }
+
+      const text = fieldOf(source, 'text');
+
+      if (typeof text !== 'string') {
+        continue;
+      }
+
+      for (const match of text.matchAll(/(?<=^  <skill>\n    <id>)[\w.:-]+(?=<\/id>$)/gm)) {
+        advertised.add(match[0]);
+      }
+    }
+  }
+
+  if (advertised.size === 0) {
+    return undefined;
+  }
+
+  const { data } = await skills.list(undefined, { signal: AbortSignal.timeout(2_000) });
+
+  // OpenCode interpolates these fields verbatim. A nested entry could otherwise advertise a denied skill.
+  if (data.some(({ id, name, description }) => [id, name, description].some((field) => field && /^  <skill>$/m.test(field)))) {
+    return undefined;
+  }
+
+  const ids = data
+    .filter((skill) => skill.autoinvoke !== false && skill.description !== undefined && advertised.has(skill.id))
+    .map((skill) => skill.id)
+    .toSorted(byText);
+
+  const heading = 'Available OpenCode skill IDs: ';
+
+  let catalog = '';
+
+  for (const id of ids) {
+    const entry = `${catalog ? ', ' : heading}${id}`;
+
+    if (catalog.length + entry.length > limit) {
+      break;
+    }
+
+    catalog += entry;
+  }
+
+  return catalog || undefined;
 }
 
 /**

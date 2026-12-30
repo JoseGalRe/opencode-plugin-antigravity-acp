@@ -28,7 +28,7 @@ import {
   rememberSession,
   rewindPoint,
 } from '../../opencode/sessions/sessions.ts';
-import { isBridgedToolName, storedToolResult, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
+import { isBridgedToolName, skillCatalog, storedToolResult, toolMatcher, toRegistryTool } from '../../opencode/tools/tools.ts';
 import { registerUsage } from '../../opencode/usage/usage.ts';
 import { USAGE_TIMEOUT } from '../../opencode/usage/usage.types.ts';
 import { readOptions } from '../options/options.ts';
@@ -434,6 +434,38 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
 
   function languageCallback(input: AISDKHooks['language']): void {
     input.language = languageModel(input.model.id);
+  }
+
+  async function contextCallback(event: SessionHooks['context']): Promise<void> {
+    // The initial skill list can outlive a permission change. Updates arrive as unstructured system messages.
+    const hasUpdates = event.messages.some((message) => message.role === 'system');
+
+    // Automation prompts and harness notices must not start a turn or cancel one parked on a tool.
+    event.messages = event.messages.filter(isConversationMessage);
+
+    // agy reads tools/list only when opening the session's MCP server.
+    const skill = event.tools['skill'];
+
+    if (
+      !skill ||
+      hasUpdates ||
+      !options.tools ||
+      !options.toolsPrompt ||
+      excludedTool({ id: 'skill' }) ||
+      runtime.existing(event.sessionID)
+    ) {
+      return;
+    }
+
+    try {
+      const available = await skillCatalog(event.system, context.skill, options.catalogLimit);
+
+      if (available) {
+        skill.description += `\n\n${available}`;
+      }
+    } catch (error: unknown) {
+      log('could not list OpenCode skills; keeping the original skill description', error);
+    }
   }
 
   async function modelRequestCallback(event: SessionHooks['model.request']): Promise<void> {
@@ -870,11 +902,6 @@ async function setup(context: Plugin.Context, bridge: BridgeLaunch): Promise<() 
     await Promise.all(rewinds.values());
     await Promise.all([savingSessions, lease.release(), attachments.dispose(), usage?.dispose()]);
   };
-}
-
-function contextCallback(event: SessionHooks['context']): void {
-  // Automation prompts and harness notices must not start a turn or cancel one parked on a tool.
-  event.messages = event.messages.filter(isConversationMessage);
 }
 
 function retryCallback(event: SessionHooks['retry']): void {
