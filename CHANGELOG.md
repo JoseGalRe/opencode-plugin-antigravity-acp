@@ -1,6 +1,28 @@
 # opencode-plugin-antigravity-acp
 
-<!-- cspell:words cemarta -->
+<!-- cspell:words cemarta theshasha -->
+
+## 0.20.0
+
+### Minor Changes
+
+- `agy` can now discover available OpenCode skill IDs in the shared `skill` tool's description. The list respects
+  session guidance, skips manual-only skills and fits within `catalogLimit`. Thanks to
+  [@theshasha](https://github.com/theshasha) for [#8](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/issues/8).
+- OpenCode now shows full reads of `skills/<name>/SKILL.md` as `antigravity.skill`. Partial reads still appear
+  as `antigravity.read`. Thanks to [@JosueGalRe](https://github.com/JosueGalRe) for
+  [#10](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/10).
+
+### Patch Changes
+
+- The tools bridge now uses a named pipe on Windows to avoid the `EACCES` error that disabled tool sharing.
+  Thanks to [@theshasha](https://github.com/theshasha) for the diagnosis and workaround in
+  [#7](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/issues/7).
+- OpenCode finalizes text and reasoning as each model step ends, even while a background command is still running.
+  Thanks to [@JosueGalRe](https://github.com/JosueGalRe) for this fix and the compaction changes in
+  [#9](https://github.com/JoseGalRe/opencode-plugin-antigravity-acp/pull/9).
+- Automatic compaction preserves pending tool results, including parallel calls and embedded images. Manual
+  compaction ends the waiting turn with a short notice and avoids an extra prompt to `agy`.
 
 ## 0.19.0
 
