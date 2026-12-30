@@ -166,7 +166,9 @@ export function createTurnTranslator(
         case 'usage_update': {
           contextTokens = update.used;
 
-          return [];
+          // `agy` emits `usage_update` once a model step finishes, including after an interim message while a
+          // background command is still running: close the open block so OpenCode finalizes it immediately.
+          return close();
         }
 
         default: {

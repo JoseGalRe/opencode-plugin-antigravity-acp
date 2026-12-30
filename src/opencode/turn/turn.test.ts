@@ -29,6 +29,47 @@ describe('createTurnTranslator', () => {
     expect(parts).toContainEqual({ type: 'text-delta', id: 'text-2', delta: 'lo' });
   });
 
+  it('closes an open text or reasoning block on usage_update so interim replies end while background commands run', () => {
+    const translator = createTurnTranslator();
+
+    const started = translator.update({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'bg',
+      name: 'run_command',
+      title: 'pnpm test',
+      kind: 'execute',
+      status: 'in_progress',
+      rawInput: { CommandLine: 'pnpm test', WaitMsBeforeAsync: 500 },
+    });
+
+    const thought = translator.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Waiting' } });
+    const thoughtEnded = translator.update({ sessionUpdate: 'usage_update', used: 100, size: 1_048_576 });
+    const interim = translator.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Running.' } });
+    const interimEnded = translator.update({ sessionUpdate: 'usage_update', used: 200, size: 1_048_576 });
+    const settled = translator.update({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'bg',
+      status: 'completed',
+      rawOutput: { exit_code: 0, output: 'ok' },
+    });
+    const final = translator.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+    const finalEnded = translator.update({ sessionUpdate: 'usage_update', used: 300, size: 1_048_576 });
+    const closing = translator.finish({ stopReason: 'end_turn' });
+
+    expect(started.map((part) => part.type)).toEqual(['tool-call']);
+    expect(thought.map((part) => part.type)).toEqual(['reasoning-start', 'reasoning-delta']);
+    expect(thoughtEnded).toEqual([{ type: 'reasoning-end', id: 'reasoning-1' }]);
+    expect(interim.map((part) => part.type)).toEqual(['text-start', 'text-delta']);
+    expect(interimEnded).toEqual([{ type: 'text-end', id: 'text-2' }]);
+    expect(settled.map((part) => part.type)).toEqual(['tool-result']);
+    expect(final).toEqual([
+      { type: 'text-start', id: 'text-3' },
+      { type: 'text-delta', id: 'text-3', delta: 'Done.' },
+    ]);
+    expect(finalEnded).toEqual([{ type: 'text-end', id: 'text-3' }]);
+    expect(closing.map((part) => part.type)).toEqual(['finish']);
+  });
+
   it('reports agy’s tools as provider-executed calls with their results', () => {
     const translator = createTurnTranslator();
 
